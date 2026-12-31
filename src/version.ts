@@ -10,9 +10,30 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.11';
+export const APP_VERSION = '1.34.12';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.12',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'کاهش لگ و فریز پخش زنده و افزودن انتخاب چندگانه و عملیات گروهی در مدیریت پخش‌های زنده',
+    title_en: 'Reduce Live Stream Lag & Freezing and Add Multi-Select Bulk Actions to Live Management',
+    changes: [
+      'افزایش بافر اولیه پخش‌کننده MSE به ۱.۶ ثانیه، هیسترزیس ملایم سرعت پخش (۱.۰۶x) و رفع پرش‌های مکرر ناشی از خالی شدن بافر',
+      'اصلاح واچ‌داگ پخش‌کننده برای جلوگیری از رفتن زودهنگام به حالت فالبک JPEG و اطمینان از جریان پیوسته چانک‌های زنده پس از ریسینک',
+      'بهینه‌سازی بیت‌ریت ضبط و ارسال استودیوی پخش زنده و سبک‌تر کردن فریم‌های فالبک همراه با افزایش سقف بافر وب‌سوکت سرور',
+      'افزودن چک‌باکس انتخاب چندموردی و «انتخاب همه» (با پشتیبانی از حالت انتخاب جزئی) در مدیریت تمام پخش‌های زنده',
+      'افزودن نوار عملیات گروهی و مسیر سرور POST /api/live/manage/streams/bulk برای فعال/غیرفعال‌سازی نمایش در صفحه اصلی، تغییر دسترسی عمومی/داخلی، پایان دادن به پخش‌های فعال و حذف دائمی همراه با تاییدیه',
+    ],
+    changes_en: [
+      'Raised MSE initial startup buffer to 1.6s (3.2s fallback) with smooth hysteresis catch-up (1.06x) to prevent jitter-induced freeze loops',
+      'Refined viewer watchdog timing to avoid premature JPEG fallback and ensured continuation chunks flow after relay:resync',
+      'Tuned studio MediaRecorder bitrates and leaner on-demand JPEG fallback frames while raising server JPEG WS send buffer cap',
+      'Added per-row checkboxes and an indeterminate Select All header checkbox in Live Management',
+      'Added a responsive Bulk Actions toolbar and POST /api/live/manage/streams/bulk endpoint to show/hide on homepage, set public/internal visibility, end active broadcasts, and delete selected records with confirmation modals',
+    ],
+  },
   {
     version: '1.34.11',
     releaseDate: '2026-12-31',

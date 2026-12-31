@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
+  bulkManageLiveStreamsApi,
   DEFAULT_LIVE_REACTIONS,
   deleteLiveStreamApi,
   deleteManageLiveCommentApi,
@@ -33,6 +34,7 @@ import {
   fetchManageLiveComments,
   fetchManageLiveStreams,
   formatLiveDuration,
+  LiveBulkAction,
   LiveChatMessageDto,
   LiveManageStats,
   LiveStreamDto,
@@ -109,11 +111,26 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const [deletingStream, setDeletingStream] = useState<LiveStreamDto | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState<LiveBulkAction | null>(null);
+  const [bulkConfirm, setBulkConfirm] = useState<'end' | 'delete' | null>(null);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
+
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
   const onStatsChangeRef = useRef(onStatsChange);
   onStatsChangeRef.current = onStatsChange;
   const reqSeqRef = useRef(0);
+
+  const computeStatsFromList = useCallback((list: LiveStreamDto[]): LiveManageStats => ({
+    total: list.length,
+    liveCount: list.filter((s) => s.status === 'live').length,
+    endedCount: list.filter((s) => s.status === 'ended').length,
+    totalViews: list.reduce((sum, s) => sum + (Number(s.totalViews) || 0), 0),
+    totalLikes: list.reduce((sum, s) => sum + (Number(s.likesCount) || 0), 0),
+    totalComments: list.reduce((sum, s) => sum + (Number(s.commentsCount) || 0), 0),
+    peakViewers: list.reduce((max, s) => Math.max(max, Number(s.peakViewers) || 0), 0),
+  }), []);
 
   const loadStreams = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -142,6 +159,21 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     void loadStreams();
   }, [loadStreams, refreshSignal]);
 
+  // Drop deleted or missing stream IDs from selection when list updates
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(streams.map((s) => s.id));
+      let changed = false;
+      const next = new Set<string>();
+      prev.forEach((id) => {
+        if (validIds.has(id)) next.add(id);
+        else changed = true;
+      });
+      return changed ? next : prev;
+    });
+  }, [streams]);
+
   const filteredStreams = useMemo(() => {
     const q = search.trim().toLowerCase();
     return streams.filter((s) => {
@@ -154,6 +186,114 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       return true;
     });
   }, [streams, search, statusFilter, visFilter]);
+
+  const selectedFilteredCount = useMemo(
+    () => filteredStreams.reduce((count, s) => (selectedIds.has(s.id) ? count + 1 : count), 0),
+    [filteredStreams, selectedIds]
+  );
+  const allFilteredSelected =
+    filteredStreams.length > 0 && selectedFilteredCount === filteredStreams.length;
+  const someFilteredSelected =
+    selectedFilteredCount > 0 && selectedFilteredCount < filteredStreams.length;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someFilteredSelected;
+    }
+  }, [someFilteredSelected]);
+
+  const selectedLiveCount = useMemo(
+    () => streams.reduce((count, s) => (selectedIds.has(s.id) && s.status === 'live' ? count + 1 : count), 0),
+    [streams, selectedIds]
+  );
+
+  const toggleSelectAllFiltered = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSelected) {
+        filteredStreams.forEach((s) => next.delete(s.id));
+      } else {
+        filteredStreams.forEach((s) => next.add(s.id));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOne = (streamId: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(streamId)) next.delete(streamId);
+      else next.add(streamId);
+      return next;
+    });
+  };
+
+  const runBulkAction = async (action: LiveBulkAction) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0 || bulkBusy) return;
+    setBulkBusy(action);
+    try {
+      const res = await bulkManageLiveStreamsApi(ids, action);
+      const updatedMap = new Map((res.updatedStreams || []).map((s) => [s.id, s]));
+      const removedSet = action === 'delete' ? new Set(res.updatedIds || []) : null;
+
+      setStreams((prev) => {
+        const nextList = removedSet
+          ? prev.filter((s) => !removedSet.has(s.id))
+          : prev.map((s) => updatedMap.get(s.id) || s);
+        const nextStats = computeStatsFromList(nextList);
+        setStats(nextStats);
+        onStatsChangeRef.current?.(nextStats);
+        return nextList;
+      });
+
+      setSelectedIds(new Set());
+      setBulkConfirm(null);
+
+      const count = res.updatedIds?.length || 0;
+      const skipped = res.skippedIds?.length || 0;
+      const skippedSuffix = skipped > 0
+        ? isEn
+          ? ` (${skipped} skipped)`
+          : ` (${skipped} مورد رد شد)`
+        : '';
+
+      if (count === 0) {
+        onNotify(
+          'info',
+          isEn
+            ? 'No broadcasts were updated.'
+            : 'هیچ پخش زنده‌ای تغییر نکرد.'
+        );
+      } else {
+        const msgMap: Record<LiveBulkAction, string> = isEn
+          ? {
+              show_home: `${count} broadcast(s) enabled on homepage.${skippedSuffix}`,
+              hide_home: `${count} broadcast(s) hidden from homepage.${skippedSuffix}`,
+              set_public: `${count} broadcast(s) set to Public.${skippedSuffix}`,
+              set_internal: `${count} broadcast(s) set to Internal.${skippedSuffix}`,
+              end: `${count} live broadcast(s) ended.${skippedSuffix}`,
+              delete: `${count} broadcast(s) deleted permanently.${skippedSuffix}`,
+            }
+          : {
+              show_home: `نمایش ${count} پخش زنده در صفحه اصلی فعال شد.${skippedSuffix}`,
+              hide_home: `نمایش ${count} پخش زنده در صفحه اصلی غیرفعال شد.${skippedSuffix}`,
+              set_public: `دسترسی ${count} پخش زنده به عمومی تغییر کرد.${skippedSuffix}`,
+              set_internal: `دسترسی ${count} پخش زنده به داخلی تغییر کرد.${skippedSuffix}`,
+              end: `${count} پخش زنده فعال متوقف شد.${skippedSuffix}`,
+              delete: `${count} پخش زنده برای همیشه حذف شد.${skippedSuffix}`,
+            };
+        onNotify(action === 'end' ? 'info' : 'success', msgMap[action]);
+      }
+    } catch (err: any) {
+      onNotify(
+        'error',
+        err?.message || (isEn ? 'Bulk action failed.' : 'خطا در اجرای عملیات گروهی.')
+      );
+    } finally {
+      setBulkBusy(null);
+    }
+  };
 
   const handleCopyLink = async (stream: LiveStreamDto) => {
     try {
@@ -538,6 +678,118 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         </select>
       </div>
 
+      {/* Bulk Actions Toolbar */}
+      {selectedIds.size > 0 && (
+        <div
+          className={`rounded-2xl border p-3 sm:px-4 flex flex-wrap items-center justify-between gap-2.5 ${
+            isLightMode
+              ? 'bg-rose-50 border-rose-200 text-slate-900'
+              : 'bg-rose-950/35 border-rose-500/30 text-slate-100'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 text-xs font-bold">
+            <span className="inline-flex items-center justify-center min-w-[26px] h-6 px-2 rounded-lg bg-rose-600 text-white tabular-nums">
+              {selectedIds.size.toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+            </span>
+            <span>
+              {isEn ? 'selected' : 'مورد انتخاب شده'}
+              {selectedLiveCount > 0 && (
+                <span className={`font-medium ms-1.5 ${mutedCls}`}>
+                  ({isEn
+                    ? `${selectedLiveCount} live`
+                    : `${selectedLiveCount.toLocaleString('fa-IR')} در حال پخش`})
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => setSelectedIds(new Set())}
+              className={`text-[11px] font-medium underline underline-offset-2 cursor-pointer disabled:opacity-50 ${
+                isLightMode ? 'text-slate-600 hover:text-slate-900' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {isEn ? 'Clear' : 'لغو انتخاب'}
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction('show_home')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition disabled:opacity-50 ${
+                isLightMode
+                  ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50'
+                  : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25'
+              }`}
+            >
+              {bulkBusy === 'show_home' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Eye className="w-3.5 h-3.5" />}
+              <span>{isEn ? 'Show on Home' : 'نمایش در صفحه اصلی'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction('hide_home')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition disabled:opacity-50 ${
+                isLightMode
+                  ? 'bg-white border-amber-300 text-amber-700 hover:bg-amber-50'
+                  : 'bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-500/25'
+              }`}
+            >
+              {bulkBusy === 'hide_home' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <EyeOff className="w-3.5 h-3.5" />}
+              <span>{isEn ? 'Hide from Home' : 'مخفی از صفحه اصلی'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction('set_public')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition disabled:opacity-50 ${
+                isLightMode
+                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              {bulkBusy === 'set_public' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5 text-emerald-500" />}
+              <span>{isEn ? 'Public' : 'عمومی'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => void runBulkAction('set_internal')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer transition disabled:opacity-50 ${
+                isLightMode
+                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              {bulkBusy === 'set_internal' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Lock className="w-3.5 h-3.5 text-amber-500" />}
+              <span>{isEn ? 'Internal' : 'داخلی'}</span>
+            </button>
+            {selectedLiveCount > 0 && (
+              <button
+                type="button"
+                disabled={bulkBusy !== null}
+                onClick={() => setBulkConfirm('end')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-500/40 bg-rose-600/15 hover:bg-rose-600 text-rose-500 hover:text-white text-[11px] font-bold cursor-pointer transition disabled:opacity-50"
+              >
+                {bulkBusy === 'end' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Square className="w-3 h-3 fill-current" />}
+                <span>{isEn ? 'End Live' : 'پایان پخش'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={bulkBusy !== null}
+              onClick={() => setBulkConfirm('delete')}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer transition disabled:opacity-50"
+            >
+              {bulkBusy === 'delete' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+              <span>{isEn ? 'Delete Selected' : 'حذف انتخاب‌شده‌ها'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* List / Table */}
       <div className={`rounded-2xl border overflow-hidden ${surfaceCls}`}>
         {loading && streams.length === 0 ? (
@@ -581,6 +833,16 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                 }`}
               >
                 <tr>
+                  <th className="w-10 py-3 px-3 text-center">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      aria-label={isEn ? 'Select all broadcasts' : 'انتخاب همه پخش‌های زنده'}
+                      className="w-4 h-4 rounded accent-rose-600 cursor-pointer align-middle"
+                    />
+                  </th>
                   <th className="text-start py-3 px-4">{isEn ? 'Broadcast' : 'پخش زنده'}</th>
                   <th className="text-start py-3 px-3 hidden md:table-cell">{isEn ? 'Channel' : 'کانال'}</th>
                   {canManageAll && (
@@ -595,11 +857,29 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               <tbody className={`divide-y ${isLightMode ? 'divide-slate-100' : 'divide-white/5'}`}>
                 {filteredStreams.map((stream) => {
                   const isLive = stream.status === 'live';
+                  const isSelected = selectedIds.has(stream.id);
                   return (
                     <tr
                       key={stream.id}
-                      className={isLightMode ? 'hover:bg-slate-50/80 transition' : 'hover:bg-white/[0.03] transition'}
+                      className={`transition ${
+                        isSelected
+                          ? isLightMode
+                            ? 'bg-rose-50/70'
+                            : 'bg-rose-500/10'
+                          : isLightMode
+                          ? 'hover:bg-slate-50/80'
+                          : 'hover:bg-white/[0.03]'
+                      }`}
                     >
+                      <td className="w-10 py-3 px-3 text-center">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleSelectOne(stream.id)}
+                          aria-label={isEn ? `Select ${stream.title}` : `انتخاب ${stream.title}`}
+                          className="w-4 h-4 rounded accent-rose-600 cursor-pointer align-middle"
+                        />
+                      </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3 min-w-[200px]">
                           <button
@@ -1099,6 +1379,88 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         isEn={isEn}
         onCancel={() => setDeletingStream(null)}
         onConfirm={() => void handleConfirmDelete()}
+      />
+
+      {/* Bulk End Confirmation Modal */}
+      {bulkConfirm === 'end' && typeof document !== 'undefined' && createPortal(
+        <div
+          dir={isRtl ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${surfaceCls}`}>
+            <div className="flex items-center gap-2.5 text-rose-500 font-bold text-sm">
+              <Square className="w-4 h-4 fill-current" />
+              <span>{isEn ? 'End Selected Live Broadcasts?' : 'پایان دادن به پخش‌های زنده انتخاب‌شده؟'}</span>
+            </div>
+            <p className={`text-xs leading-relaxed ${mutedCls}`}>
+              {isEn
+                ? `Are you sure you want to stop ${selectedLiveCount} active live broadcast(s) for all viewers?`
+                : `آیا مطمئن هستید که می‌خواهید ${selectedLiveCount.toLocaleString('fa-IR')} پخش زنده فعال را برای همه بینندگان متوقف کنید؟`}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBulkConfirm(null)}
+                disabled={bulkBusy === 'end'}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  isLightMode ? 'border-slate-300 hover:bg-slate-100' : 'border-white/15 hover:bg-white/10'
+                }`}
+              >
+                {isEn ? 'Cancel' : 'انصراف'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void runBulkAction('end')}
+                disabled={bulkBusy === 'end'}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {bulkBusy === 'end' && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isEn ? 'End All Selected' : 'بله، پایان پخش‌ها'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Bulk Delete Confirmation Modal */}
+      <DeleteConfirmModal
+        isOpen={bulkConfirm === 'delete'}
+        title={isEn ? 'Delete Selected Broadcasts' : 'حذف پخش‌های زنده انتخاب‌شده'}
+        itemName={
+          isEn
+            ? `${selectedIds.size} selected broadcast(s)`
+            : `${selectedIds.size.toLocaleString('fa-IR')} پخش زنده انتخاب‌شده`
+        }
+        message={
+          selectedLiveCount > 0
+            ? isEn
+              ? `This will stop ${selectedLiveCount} active stream(s) and permanently delete all ${selectedIds.size} selected records and their chat history.`
+              : `این عملیات ${selectedLiveCount.toLocaleString('fa-IR')} پخش زنده فعال را متوقف می‌کند و همه ${selectedIds.size.toLocaleString('fa-IR')} مورد انتخاب‌شده و تاریخچه چت آن‌ها را برای همیشه حذف می‌کند.`
+            : isEn
+            ? `This will permanently delete all ${selectedIds.size} selected broadcast records and their chat history.`
+            : `با این عملیات همه ${selectedIds.size.toLocaleString('fa-IR')} پخش زنده انتخاب‌شده و تاریخچه چت آن‌ها برای همیشه پاک می‌شود.`
+        }
+        chips={[
+          {
+            label: `${isEn ? 'Selected' : 'تعداد انتخاب'}: ${selectedIds.size}`,
+            mono: true,
+          },
+          ...(selectedLiveCount > 0
+            ? [
+                {
+                  label: `${isEn ? 'Active live' : 'در حال پخش'}: ${selectedLiveCount}`,
+                  mono: true,
+                },
+              ]
+            : []),
+        ]}
+        isDeleting={bulkBusy === 'delete'}
+        isLightMode={isLightMode}
+        isRtl={isRtl}
+        isEn={isEn}
+        onCancel={() => setBulkConfirm(null)}
+        onConfirm={() => void runBulkAction('delete')}
       />
 
       {/* Watch / Inspect Stream Modal */}

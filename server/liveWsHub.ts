@@ -393,7 +393,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           room.latestLiveFrameBuffer = buf;
           for (const viewer of room.viewers.values()) {
             if (!viewer.relaySubscribed || (viewer.mseActive && !viewer.needsFallback)) continue;
-            safeSendBinary(viewer.ws, buf, 220_000);
+            safeSendBinary(viewer.ws, buf, 650_000);
           }
           return;
         }
@@ -789,6 +789,10 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const viewer = room?.viewers.get(ws.viewerId);
         if (!room || !viewer || !viewer.relaySubscribed) return;
         viewer.mseActive = false;
+        if (viewer.needsFallback) {
+          viewer.needsFallback = false;
+          notifyRelayDemand(room);
+        }
         const st = getSyncState(viewer);
         st.synced = false;
         st.needsReset = true;

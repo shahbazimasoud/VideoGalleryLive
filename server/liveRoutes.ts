@@ -154,6 +154,130 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
   }
 });
 
+const VALID_BULK_ACTIONS = new Set([
+  'show_home',
+  'hide_home',
+  'set_public',
+  'set_internal',
+  'end',
+  'delete',
+]);
+
+// Management endpoint: Bulk actions on selected live broadcasts
+liveRouter.post('/live/manage/streams/bulk', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const action = String(req.body?.action || '').trim();
+  if (!VALID_BULK_ACTIONS.has(action)) {
+    return res.status(400).json({ success: false, error: 'عملیات گروهی انتخاب‌شده معتبر نیست.' });
+  }
+
+  const rawIds = req.body?.ids;
+  if (!Array.isArray(rawIds) || rawIds.length === 0) {
+    return res.status(400).json({ success: false, error: 'حداقل یک پخش زنده باید انتخاب شود.' });
+  }
+
+  const uniqueIds = Array.from(
+    new Set(
+      rawIds
+        .map((v) => (typeof v === 'string' ? v.trim() : ''))
+        .filter((v) => v.length > 0)
+    )
+  ).slice(0, 100);
+
+  if (uniqueIds.length === 0) {
+    return res.status(400).json({ success: false, error: 'شناسه معتبری برای عملیات گروهی ارسال نشده است.' });
+  }
+
+  try {
+    const categories = await listAllCategories();
+    const perms = resolveGalleryPermissions(actor, categories);
+    const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+
+    const updatedIds: string[] = [];
+    const skippedIds: string[] = [];
+    const updatedStreams: ReturnType<typeof toPublicLiveDto>[] = [];
+
+    for (const streamId of uniqueIds) {
+      const record = getStreamRecord(streamId);
+      if (!record || (!canManageAll && record.hostUserId !== actor.userId)) {
+        skippedIds.push(streamId);
+        continue;
+      }
+
+      if (action === 'show_home' || action === 'hide_home') {
+        const updated = updateLiveStreamMeta(streamId, { showOnHome: action === 'show_home' });
+        if (updated) {
+          broadcastRoomEvent(streamId, { type: 'live:updated', stream: updated });
+          broadcastLobbyEvent('live:updated', updated);
+          updatedStreams.push(updated);
+          updatedIds.push(streamId);
+        } else {
+          skippedIds.push(streamId);
+        }
+      } else if (action === 'set_public' || action === 'set_internal') {
+        const updated = updateLiveStreamMeta(streamId, {
+          visibility: action === 'set_public' ? 'public' : 'internal',
+        });
+        if (updated) {
+          broadcastRoomEvent(streamId, { type: 'live:updated', stream: updated });
+          broadcastLobbyEvent('live:updated', updated);
+          updatedStreams.push(updated);
+          updatedIds.push(streamId);
+        } else {
+          skippedIds.push(streamId);
+        }
+      } else if (action === 'end') {
+        if (record.status !== 'live') {
+          skippedIds.push(streamId);
+          continue;
+        }
+        notifyStreamEnded(streamId);
+        updatedStreams.push(toPublicLiveDto(record));
+        updatedIds.push(streamId);
+      } else if (action === 'delete') {
+        if (record.status === 'live') {
+          notifyStreamEnded(streamId);
+        }
+        deleteLiveStreamRecord(streamId);
+        broadcastLobbyDeleted(streamId);
+        updatedIds.push(streamId);
+      }
+    }
+
+    if (updatedIds.length > 0) {
+      const actionLabels: Record<string, string> = {
+        show_home: 'فعال‌سازی نمایش در صفحه اصلی',
+        hide_home: 'غیرفعال‌سازی نمایش در صفحه اصلی',
+        set_public: 'تغییر دسترسی به عمومی',
+        set_internal: 'تغییر دسترسی به داخلی',
+        end: 'پایان دادن به پخش زنده',
+        delete: 'حذف دائمی پخش زنده',
+      };
+      addAuditLog({
+        action: action === 'delete' ? 'LIVE_STREAM_BULK_DELETED' : 'LIVE_STREAM_BULK_UPDATED',
+        username: actor.username,
+        ip_address: actor.clientIp,
+        details: `عملیات گروهی (${actionLabels[action] || action}) روی ${updatedIds.length} پخش زنده${
+          skippedIds.length > 0 ? ` (${skippedIds.length} مورد رد شد)` : ''
+        }`,
+        level: action === 'delete' ? 'warning' : 'info',
+      }).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      action,
+      updatedIds,
+      skippedIds,
+      updatedStreams,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در اجرای عملیات گروهی' });
+  }
+});
+
 // Management endpoint: Read all comments for a broadcast (including commenter IP addresses)
 liveRouter.get('/live/manage/streams/:id/comments', async (req: Request, res: Response) => {
   const actor = await requireActor(req, res);

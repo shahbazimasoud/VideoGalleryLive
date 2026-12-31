@@ -161,6 +161,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const mseReadyRef = useRef(false);
   const mseBrokenRef = useRef(false);
   const mseStartedRef = useRef(false);
+  const mseCatchUpRef = useRef(false);
   const mseStartTimerRef = useRef<number | null>(null);
   const mseResyncCountRef = useRef(0);
   const mseLastProgressAtRef = useRef(0);
@@ -268,6 +269,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     const wasReady = mseReadyRef.current;
     mseReadyRef.current = false;
     mseStartedRef.current = false;
+    mseCatchUpRef.current = false;
     mseLastTimeRef.current = -1;
     if (mseStartTimerRef.current !== null) {
       window.clearTimeout(mseStartTimerRef.current);
@@ -365,12 +367,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     const duration = end - start;
 
     if (!mseStartedRef.current) {
-      // Start quickly once ~0.4s is buffered (max 1.2s fallback) so viewers never feel stuck connecting
-      if (duration >= 0.4) {
-        // Start from the beginning of a short GOP so decoding always begins on a keyframe
-        if (duration > 5.0) {
+      // Build a ~1.6s cushion (max 3.2s fallback) so network/encoder jitter never starves playback into a freeze loop
+      if (duration >= 1.6) {
+        if (duration > 6.5) {
           try {
-            vid.currentTime = Math.max(start, end - 2.5);
+            vid.currentTime = Math.max(start, end - 3.0);
           } catch {}
         } else if (vid.currentTime < start || vid.currentTime > end) {
           try {
@@ -382,7 +383,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         mseStartTimerRef.current = window.setTimeout(() => {
           mseStartTimerRef.current = null;
           tryStartMsePlayback();
-        }, 1200);
+        }, 3200);
       }
       return;
     }
@@ -394,13 +395,21 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       } catch {}
     }
     const behind = end - vid.currentTime;
-    if (behind > 7.5) {
+    if (behind > 11.0) {
       try {
-        vid.currentTime = Math.max(start, end - 2.0);
+        vid.currentTime = Math.max(start, end - 2.5);
+        mseCatchUpRef.current = false;
       } catch {}
+    } else if (behind > 6.5) {
+      mseCatchUpRef.current = true;
+    } else if (behind < 3.0) {
+      mseCatchUpRef.current = false;
     }
-    // Gentle smooth catch-up keeps audio natural and avoids stalls
-    vid.playbackRate = behind > 2.8 ? 1.12 : 1.0;
+    // Use hysteresis and only mutate playbackRate when it actually changes to prevent audio/decoder stutter
+    const targetRate = mseCatchUpRef.current ? 1.06 : 1.0;
+    if (Math.abs(vid.playbackRate - targetRate) > 0.01) {
+      vid.playbackRate = targetRate;
+    }
     if (vid.paused) {
       tryStartMsePlayback();
     }
@@ -998,7 +1007,6 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   useEffect(() => {
     if (!stream || stream.status !== 'live' || !broadcasterOnline) return;
     let askedInitialResync = false;
-    let lastFramesResyncAt = 0;
     const timer = window.setInterval(() => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -1007,13 +1015,14 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
       if (mode === 'connecting') {
         const waited = now - (connectStartedAtRef.current || now);
-        if (waited > 2500 && !askedInitialResync) {
+        // Do not tear down an already-buffering MediaSource with a premature resync
+        if (waited > 4500 && !askedInitialResync && !mediaSourceRef.current) {
           askedInitialResync = true;
           try {
             ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
           } catch {}
         }
-        if (waited > 4500 && !fallbackRequestedRef.current) {
+        if (waited > 9500 && !fallbackRequestedRef.current) {
           requestFallbackMode(true);
         }
         return;
@@ -1021,16 +1030,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
       if (mode === 'frames') {
         const sinceLastJpeg = now - (lastBinaryFrameAtRef.current || 0);
-        if (sinceLastJpeg > 3000) {
+        if (sinceLastJpeg > 3500) {
           try {
             fallbackRequestedRef.current = true;
             ws.send(JSON.stringify({ type: 'relay:fallback_state', streamId, active: true }));
-          } catch {}
-        }
-        if (!mseBrokenRef.current && mseResyncCountRef.current < 2 && now - lastFramesResyncAt > 9000) {
-          lastFramesResyncAt = now;
-          try {
-            ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
           } catch {}
         }
         return;
@@ -1046,16 +1049,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           return;
         }
         const stalledMs = now - (mseLastProgressAtRef.current || now);
-        if (stalledMs > 4500 && vid.buffered && vid.buffered.length > 0) {
+        if (stalledMs > 5000 && vid.buffered && vid.buffered.length > 0) {
           const end = vid.buffered.end(vid.buffered.length - 1);
-          if (end - ct > 0.5) {
+          if (end - ct > 0.6) {
             try {
-              vid.currentTime = Math.max(vid.buffered.start(0), end - 1.5);
+              vid.currentTime = Math.max(vid.buffered.start(0), end - 2.0);
               vid.play().catch(() => {});
             } catch {}
           }
         }
-        if (stalledMs > 8000) {
+        if (stalledMs > 9500) {
           mseLastProgressAtRef.current = now;
           if (mseResyncCountRef.current < 2) {
             mseResyncCountRef.current += 1;
@@ -1070,7 +1073,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           }
         }
       }
-    }, 1500);
+    }, 2000);
     return () => window.clearInterval(timer);
   }, [broadcasterOnline, requestFallbackMode, stream, streamId, teardownMse]);
 

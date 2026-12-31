@@ -376,3 +376,30 @@ export async function deleteLiveStreamApi(streamId: string): Promise<{ success: 
   });
   return parseJson(res);
 }
+
+export type LiveBulkAction =
+  | 'show_home'
+  | 'hide_home'
+  | 'set_public'
+  | 'set_internal'
+  | 'end'
+  | 'delete';
+
+export async function bulkManageLiveStreamsApi(
+  ids: string[],
+  action: LiveBulkAction
+): Promise<{
+  success: boolean;
+  action: LiveBulkAction;
+  updatedIds: string[];
+  skippedIds: string[];
+  updatedStreams: LiveStreamDto[];
+}> {
+  const res = await fetch('/api/live/manage/streams/bulk', {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify({ ids, action }),
+  });
+  return parseJson(res);
+}
+

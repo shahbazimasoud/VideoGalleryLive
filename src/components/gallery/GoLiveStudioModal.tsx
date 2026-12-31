@@ -225,9 +225,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     if (ws.bufferedAmount > 1_200_000) return; // allow fallback frames alongside 0x04 recording uploads
     try {
       const congested = ws.bufferedAmount > 300_000;
-      const targetW = congested ? 420 : qualityPreset === '360p' ? 480 : 540;
+      const targetW = congested ? 360 : qualityPreset === '360p' ? 420 : 480;
       const targetH = Math.max(180, Math.round((video.videoHeight / video.videoWidth) * targetW));
-      const jpegQuality = congested ? 0.44 : 0.56;
+      const jpegQuality = congested ? 0.38 : 0.48;
       let canvas = captureCanvasRef.current;
       if (!canvas) {
         canvas = document.createElement('canvas');
@@ -258,7 +258,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   }, [qualityPreset, sendBinaryWithPrefix]);
 
   const startRelayStreaming = useCallback(() => {
-    // Only send lightweight JPEG fallback frames (~10 fps) when the server reports
+    // Only send lightweight JPEG fallback frames (~7.5 fps) when the server reports
     // at least one viewer whose browser cannot play MSE (e.g. iOS Safari or stalled decode).
     // Healthy MSE viewers receive the single 0x04 recording stream with zero extra overhead.
     if (!fallbackNeededRef.current) {
@@ -267,7 +267,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     }
     if (relayFrameIntervalRef.current !== null) return;
     sendRelayMotionFrame();
-    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 100);
+    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 130);
   }, [sendRelayMotionFrame, stopRelayStreaming]);
 
   useEffect(() => {
@@ -340,7 +340,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         } catch {}
       }
 
-      const videoBps = qualityPreset === '360p' ? 380_000 : qualityPreset === '480p' ? 620_000 : 900_000;
+      const videoBps = qualityPreset === '360p' ? 320_000 : qualityPreset === '480p' ? 520_000 : 780_000;
       const baseOpts: MediaRecorderOptions = {
         videoBitsPerSecond: videoBps,
         ...(hasAudio ? { audioBitsPerSecond: 64_000 } : {}),
@@ -408,7 +408,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         rec.onstop = () => {
           resolveStopped?.();
         };
-        rec.start(400);
+        rec.start(450);
         serverRecorderRef.current = rec;
       } catch (err) {
         console.warn('[GoLive] MediaRecorder start failed:', err);
