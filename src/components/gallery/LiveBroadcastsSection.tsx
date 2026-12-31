@@ -46,7 +46,7 @@ export const LiveBroadcastsSection: React.FC<LiveBroadcastsSectionProps> = ({
         onClick={() => onSelectStream(stream)}
         className={`group text-start rounded-2xl border overflow-hidden transition shadow-sm hover:shadow-md cursor-pointer flex flex-col ${cardBg}`}
       >
-        <div className="relative aspect-video w-full bg-zinc-950 overflow-hidden">
+        <div className="live-player-ui relative aspect-video w-full bg-zinc-950 overflow-hidden">
           {stream.previewImageDataUrl ? (
             <img
               src={stream.previewImageDataUrl}

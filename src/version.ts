@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.10';
+export const APP_VERSION = '1.34.11';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.11',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'رفع فریز شدن روی فریم اول پخش زنده و اصلاح رنگ سفید متن روی برچسب‌های ویدیو در حالت روشن و تمام‌صفحه',
+    title_en: 'Fix First-Frame Freeze on Live Viewer & Preserve White Overlay Text in Fullscreen and Panel Light Theme',
+    changes: [
+      'جلوگیری از قفل شدن پخش‌کننده روی تصویر ثابت کاور (live:frame) تا پخش‌کننده بلافاصله ویدیوی پیوسته MSE یا فریم‌های زنده پشت‌سرهم را دریافت و پخش کند',
+      'پایش قطع‌شدن فریم‌های زنده در واچ‌داگ (در حالت connecting، frames و mse) و ارسال سریع‌تر درخواست ریسینک/فالبک',
+      'افزایش سقف بافر ارسال فریم جایگزین در استودیوی پخش (~۱۰ فریم بر ثانیه) تا همزمان با ضبط سرور، ارسال تصویر پیوسته متوقف نشود',
+      'اصلاح رنگ متن‌های مشکی داخل برچسب‌های خاکستری روی ویدیو (در حالت تمام‌صفحه صفحه اصلی، کارت‌های پخش زنده و شمارنده بینندگان/لایک‌ها در پنل) با کلاس محافظ live-player-ui تا همیشه سفید و خوانا روی پس‌زمینه تیره نمایش داده شوند',
+    ],
+    changes_en: [
+      'Prevented static cover preview frames (live:frame) from locking the viewer in frames mode so continuous MSE video or live binary JPEG frames always start',
+      'Extended the watchdog to monitor connecting, frames, and mse states with faster resync and fallback recovery',
+      'Raised the host fallback JPEG send buffer limit (1.2MB at ~10 fps) so continuous fallback frames keep flowing alongside 0x04 server recording',
+      'Added .live-player-ui exclusions in src/index.css and applied live-player-ui to viewer player, studio preview, and live card thumbnails so overlay controls, Exit Fullscreen, viewer count, and likes always render white text on dark translucent pills in light theme',
+    ],
+  },
   {
     version: '1.34.10',
     releaseDate: '2026-12-31',

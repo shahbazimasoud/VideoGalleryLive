@@ -775,7 +775,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           if (room.latestLiveFrameBuffer) {
             safeSendBinary(viewer.ws, room.latestLiveFrameBuffer, 400_000);
           } else if (room.latestLiveFrame) {
-            safeSend(viewer.ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: room.latestLiveFrame, ts: Date.now() });
+            safeSend(viewer.ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: room.latestLiveFrame, ts: Date.now(), isPreview: true });
           }
         }
         notifyRelayDemand(room);
@@ -845,7 +845,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         } else {
           const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
           if (frame) {
-            safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now() });
+            safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now(), isPreview: true });
           }
         }
         notifyRelayDemand(room);

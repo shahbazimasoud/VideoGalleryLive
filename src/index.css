@@ -889,11 +889,11 @@
 }
 
 /* Light Theme Text Contrast Fixes (low specificity so badges, CTAs, and hardware widgets always win cleanly) */
-.theme-light :where(h1, h2, h3, h4, h5, h6, .text-white, .text-slate-100):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .podcast-orb-ui, .podcast-orb-ui *, .vg-wave-loader-ui, .vg-wave-loader-ui *)) {
+.theme-light :where(h1, h2, h3, h4, h5, h6, .text-white, .text-slate-100):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .live-player-ui, .live-player-ui *, .podcast-orb-ui, .podcast-orb-ui *, .vg-wave-loader-ui, .vg-wave-loader-ui *)) {
   color: #0f172a !important;
 }
 
-.theme-light :where(p, span, label):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .podcast-orb-ui, .podcast-orb-ui *)) {
+.theme-light :where(p, span, label):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .live-player-ui, .live-player-ui *, .podcast-orb-ui, .podcast-orb-ui *)) {
   color: #334155 !important;
 }
 
@@ -1502,10 +1502,16 @@
   color: #ffffff !important;
 }
 
-.theme-light :where(.bg-black, .bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:where([class*="fixed"], [class*="backdrop"], [class*="inset-0"], pre, .cisco-terminal-screen, .switch-faceplate-chassis, .switch-faceplate-chassis *, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview)) {
+.theme-light :where(.bg-black, .bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:where([class*="fixed"], [class*="backdrop"], [class*="inset-0"], pre, .cisco-terminal-screen, .switch-faceplate-chassis, .switch-faceplate-chassis *, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .live-player-ui, .live-player-ui *)) {
   background-color: #f1f5f9 !important;
   border-color: #cbd5e1 !important;
   color: #0f172a !important;
+}
+
+.live-player-ui .text-white,
+.theme-light .live-player-ui .text-white,
+.theme-light .live-player-ui .text-white span {
+  color: #ffffff !important;
 }
 
 .guac-rdp-stage,
@@ -1536,19 +1542,19 @@
 }
 
 /* Light Theme Overrides for ALL Slate / Gray / Zinc Dark Backgrounds */
-.theme-light :where([class*="bg-slate-950"], [class*="bg-gray-950"], [class*="bg-zinc-950"]):not(:where([class*="inset-0"], [data-modal-backdrop="true"], .modal-backdrop-blur, .modal-glass-backdrop, [id$="-modal-overlay"], pre, .xterm, .xterm-terminal-container, .cisco-terminal-screen, .cisco-terminal-screen *, .switch-faceplate-chassis, .switch-faceplate-chassis *, .switch-faceplate-grid, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .login-showcase-panel, .login-showcase-panel *)) {
+.theme-light :where([class*="bg-slate-950"], [class*="bg-gray-950"], [class*="bg-zinc-950"]):not(:where([class*="inset-0"], [data-modal-backdrop="true"], .modal-backdrop-blur, .modal-glass-backdrop, [id$="-modal-overlay"], pre, .xterm, .xterm-terminal-container, .cisco-terminal-screen, .cisco-terminal-screen *, .switch-faceplate-chassis, .switch-faceplate-chassis *, .switch-faceplate-grid, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .login-showcase-panel, .login-showcase-panel *, .live-player-ui, .live-player-ui *)) {
   background-color: #ffffff !important;
   color: #0f172a !important;
   border-color: #cbd5e1 !important;
 }
 
-.theme-light :where([class*="bg-slate-900"], [class*="bg-gray-900"], [class*="bg-zinc-900"]):not(:where([class*="inset-0"], [data-modal-backdrop="true"], .modal-backdrop-blur, .modal-glass-backdrop, [id$="-modal-overlay"], pre, .xterm, .xterm-terminal-container, .cisco-terminal-screen, .cisco-terminal-screen *, .switch-faceplate-chassis, .switch-faceplate-chassis *, .switch-faceplate-grid, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview)) {
+.theme-light :where([class*="bg-slate-900"], [class*="bg-gray-900"], [class*="bg-zinc-900"]):not(:where([class*="inset-0"], [data-modal-backdrop="true"], .modal-backdrop-blur, .modal-glass-backdrop, [id$="-modal-overlay"], pre, .xterm, .xterm-terminal-container, .cisco-terminal-screen, .cisco-terminal-screen *, .switch-faceplate-chassis, .switch-faceplate-chassis *, .switch-faceplate-grid, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .live-player-ui, .live-player-ui *)) {
   background-color: #f8fafc !important;
   color: #0f172a !important;
   border-color: #cbd5e1 !important;
 }
 
-.theme-light :where([class*="bg-slate-850"], [class*="bg-slate-800"], [class*="bg-slate-700"], [class*="bg-gray-800"], [class*="bg-zinc-800"]):not(:where(pre, .xterm, .xterm-terminal-container, .cisco-terminal-screen, .cisco-terminal-screen *, .switch-faceplate-chassis, .switch-faceplate-chassis *, .switch-faceplate-grid, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview)) {
+.theme-light :where([class*="bg-slate-850"], [class*="bg-slate-800"], [class*="bg-slate-700"], [class*="bg-gray-800"], [class*="bg-zinc-800"]):not(:where(pre, .xterm, .xterm-terminal-container, .cisco-terminal-screen, .cisco-terminal-screen *, .switch-faceplate-chassis, .switch-faceplate-chassis *, .switch-faceplate-grid, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .live-player-ui, .live-player-ui *)) {
   background-color: #f1f5f9 !important;
   color: #1e293b !important;
   border-color: #cbd5e1 !important;

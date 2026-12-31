@@ -167,6 +167,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const mseLastTimeRef = useRef(-1);
   const fallbackRequestedRef = useRef(false);
   const connectStartedAtRef = useRef(0);
+  const lastBinaryFrameAtRef = useRef(0);
 
   const setActiveTransport = useCallback((next: PlaybackTransport) => {
     transportRef.current = next;
@@ -627,6 +628,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     mseBrokenRef.current = false;
     mseResyncCountRef.current = 0;
     fallbackRequestedRef.current = false;
+    lastBinaryFrameAtRef.current = 0;
     connectStartedAtRef.current = Date.now();
     mseLastProgressAtRef.current = Date.now();
     teardownMse();
@@ -644,6 +646,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     mseBrokenRef.current = false;
     mseResyncCountRef.current = 0;
     fallbackRequestedRef.current = false;
+    lastBinaryFrameAtRef.current = 0;
     connectStartedAtRef.current = Date.now();
     mseLastProgressAtRef.current = Date.now();
     relaySubscribedRef.current = false;
@@ -689,6 +692,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           const payload = bytes.subarray(1);
           if (kind === WS_BIN_FRAME_JPEG) {
             if (transportRef.current !== 'webrtc' && transportRef.current !== 'mse') {
+              lastBinaryFrameAtRef.current = Date.now();
               void drawBlobToCanvas(new Blob([payload], { type: 'image/jpeg' }));
               if (transportRef.current === 'connecting') {
                 setActiveTransport('frames');
@@ -837,9 +841,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           return;
         }
         if (msg.type === 'live:frame' && msg.dataUrl) {
-          void drawFrameToCanvas(String(msg.dataUrl));
+          // Static cover preview only: do NOT switch transport to 'frames' so the watchdog
+          // continues requesting live MSE or continuous binary JPEG frames instead of freezing on frame 1.
           if (transportRef.current === 'connecting') {
-            setActiveTransport('frames');
+            void drawFrameToCanvas(String(msg.dataUrl));
           }
           return;
         }
@@ -993,6 +998,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   useEffect(() => {
     if (!stream || stream.status !== 'live' || !broadcasterOnline) return;
     let askedInitialResync = false;
+    let lastFramesResyncAt = 0;
     const timer = window.setInterval(() => {
       const ws = wsRef.current;
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -1001,14 +1007,31 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
       if (mode === 'connecting') {
         const waited = now - (connectStartedAtRef.current || now);
-        if (waited > 4500 && !askedInitialResync) {
+        if (waited > 2500 && !askedInitialResync) {
           askedInitialResync = true;
           try {
             ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
           } catch {}
         }
-        if (waited > 7500 && !fallbackRequestedRef.current) {
+        if (waited > 4500 && !fallbackRequestedRef.current) {
           requestFallbackMode(true);
+        }
+        return;
+      }
+
+      if (mode === 'frames') {
+        const sinceLastJpeg = now - (lastBinaryFrameAtRef.current || 0);
+        if (sinceLastJpeg > 3000) {
+          try {
+            fallbackRequestedRef.current = true;
+            ws.send(JSON.stringify({ type: 'relay:fallback_state', streamId, active: true }));
+          } catch {}
+        }
+        if (!mseBrokenRef.current && mseResyncCountRef.current < 2 && now - lastFramesResyncAt > 9000) {
+          lastFramesResyncAt = now;
+          try {
+            ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
+          } catch {}
         }
         return;
       }
@@ -1032,7 +1055,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             } catch {}
           }
         }
-        if (stalledMs > 8500) {
+        if (stalledMs > 8000) {
           mseLastProgressAtRef.current = now;
           if (mseResyncCountRef.current < 2) {
             mseResyncCountRef.current += 1;
@@ -1047,7 +1070,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           }
         }
       }
-    }, 2000);
+    }, 1500);
     return () => window.clearInterval(timer);
   }, [broadcasterOnline, requestFallbackMode, stream, streamId, teardownMse]);
 
@@ -1337,8 +1360,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   ref={playerContainerRef}
                   className={
                     pseudoFullscreen
-                      ? 'fixed inset-0 z-[12000] bg-black flex items-center justify-center'
-                      : 'relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10'
+                      ? 'live-player-ui fixed inset-0 z-[12000] bg-black flex items-center justify-center'
+                      : 'live-player-ui relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10'
                   }
                 >
                   {/* Layer 1: Primary WebRTC Video */}
