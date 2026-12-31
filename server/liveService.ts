@@ -1,0 +1,470 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import type { WebSocket } from 'ws';
+
+export type LiveStreamStatus = 'live' | 'ended';
+export type LiveStreamVisibility = 'public' | 'internal';
+
+export interface LiveChatMessage {
+  id: string;
+  streamId: string;
+  senderName: string;
+  senderUserId?: string | null;
+  isHost: boolean;
+  text: string;
+  createdAt: string;
+}
+
+export interface LiveStreamRecord {
+  id: string;
+  title: string;
+  description: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor?: string;
+  visibility: LiveStreamVisibility;
+  status: LiveStreamStatus;
+  hostUserId: string;
+  hostUsername: string;
+  hostFullName: string;
+  allowChat: boolean;
+  allowLikes: boolean;
+  qualityPreset: '720p' | '480p' | '360p';
+  deviceType: 'mobile' | 'desktop' | 'unknown';
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  peakViewers: number;
+  totalViews: number;
+  likesCount: number;
+  previewImageDataUrl: string | null;
+  broadcasterKeyHash: string;
+  chatMessages: LiveChatMessage[];
+}
+
+export interface LiveStreamPublicDto {
+  id: string;
+  title: string;
+  description: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor?: string;
+  visibility: LiveStreamVisibility;
+  status: LiveStreamStatus;
+  hostUserId: string;
+  hostUsername: string;
+  hostFullName: string;
+  allowChat: boolean;
+  allowLikes: boolean;
+  qualityPreset: '720p' | '480p' | '360p';
+  deviceType: 'mobile' | 'desktop' | 'unknown';
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  peakViewers: number;
+  viewerCount: number;
+  totalViews: number;
+  likesCount: number;
+  broadcasterOnline: boolean;
+  previewImageDataUrl: string | null;
+}
+
+export interface ViewerSession {
+  viewerId: string;
+  ws: WebSocket;
+  displayName: string;
+  userId: string | null;
+  isAuthenticated: boolean;
+  joinedAt: number;
+  lastChatAt: number;
+  lastLikeAt: number;
+}
+
+export interface ActiveRoomRuntime {
+  streamId: string;
+  broadcasterWs: WebSocket | null;
+  broadcasterLastChatAt: number;
+  broadcasterLastFrameAt: number;
+  viewers: Map<string, ViewerSession>;
+  seenViewerIds: Set<string>;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const STORE_PATH = path.join(DATA_DIR, 'live_streams.json');
+const MAX_PERSISTED_STREAMS = 100;
+const MAX_CHAT_HISTORY = 200;
+const MAX_PREVIEW_BYTES = 260_000;
+
+const streamsMap = new Map<string, LiveStreamRecord>();
+const roomsMap = new Map<string, ActiveRoomRuntime>();
+
+let saveTimer: NodeJS.Timeout | null = null;
+let initialized = false;
+
+export function hashBroadcasterKey(key: string): string {
+  return crypto.createHash('sha256').update(key).digest('hex');
+}
+
+export function sanitizePlainText(input: unknown, maxLen: number): string {
+  const raw = typeof input === 'string' ? input : '';
+  return raw
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+export function validatePreviewFrameDataUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_PREVIEW_BYTES) return null;
+  if (!/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+function scheduleSave(): void {
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    persistNow();
+  }, 500);
+}
+
+function persistNow(): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const ordered = Array.from(streamsMap.values())
+      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+      .slice(0, MAX_PERSISTED_STREAMS);
+    const tmp = `${STORE_PATH}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, streams: ordered }, null, 2), 'utf8');
+    fs.renameSync(tmp, STORE_PATH);
+  } catch (err) {
+    console.warn('[LiveService] Persist warning:', (err as any)?.message || err);
+  }
+}
+
+export function initLiveStreams(): void {
+  if (initialized) return;
+  initialized = true;
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(STORE_PATH)) {
+      const raw = fs.readFileSync(STORE_PATH, 'utf8');
+      const parsed = JSON.parse(raw);
+      const list: any[] = Array.isArray(parsed?.streams) ? parsed.streams : [];
+      const nowIso = new Date().toISOString();
+      let changed = false;
+      for (const item of list) {
+        if (!item || typeof item.id !== 'string') continue;
+        // Any stream left "live" before a server restart has no active broadcaster socket.
+        if (item.status === 'live') {
+          const startedMs = new Date(item.startedAt || nowIso).getTime();
+          item.status = 'ended';
+          item.endedAt = item.endedAt || nowIso;
+          item.durationSeconds = Math.max(
+            Number(item.durationSeconds) || 0,
+            Math.max(0, Math.round((Date.now() - startedMs) / 1000))
+          );
+          changed = true;
+        }
+        streamsMap.set(item.id, {
+          ...item,
+          chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
+          previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
+        });
+      }
+      if (changed) {
+        persistNow();
+      }
+    }
+  } catch (err) {
+    console.warn('[LiveService] Init warning:', (err as any)?.message || err);
+  }
+}
+
+export function getOrCreateRoom(streamId: string): ActiveRoomRuntime {
+  let room = roomsMap.get(streamId);
+  if (!room) {
+    room = {
+      streamId,
+      broadcasterWs: null,
+      broadcasterLastChatAt: 0,
+      broadcasterLastFrameAt: 0,
+      viewers: new Map(),
+      seenViewerIds: new Set(),
+    };
+    roomsMap.set(streamId, room);
+  }
+  return room;
+}
+
+export function getRoom(streamId: string): ActiveRoomRuntime | undefined {
+  return roomsMap.get(streamId);
+}
+
+export function getStreamRecord(streamId: string): LiveStreamRecord | undefined {
+  return streamsMap.get(streamId);
+}
+
+export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
+  const room = roomsMap.get(record.id);
+  const viewerCount = record.status === 'live' && room ? room.viewers.size : 0;
+  const broadcasterOnline = Boolean(
+    record.status === 'live' && room?.broadcasterWs && room.broadcasterWs.readyState === 1
+  );
+  const liveDuration =
+    record.status === 'live'
+      ? Math.max(0, Math.round((Date.now() - new Date(record.startedAt).getTime()) / 1000))
+      : record.durationSeconds;
+
+  return {
+    id: record.id,
+    title: record.title,
+    description: record.description,
+    categoryId: record.categoryId,
+    categoryName: record.categoryName,
+    categoryColor: record.categoryColor,
+    visibility: record.visibility,
+    status: record.status,
+    hostUserId: record.hostUserId,
+    hostUsername: record.hostUsername,
+    hostFullName: record.hostFullName,
+    allowChat: record.allowChat,
+    allowLikes: record.allowLikes,
+    qualityPreset: record.qualityPreset,
+    deviceType: record.deviceType,
+    startedAt: record.startedAt,
+    endedAt: record.endedAt,
+    durationSeconds: liveDuration,
+    peakViewers: Math.max(record.peakViewers, viewerCount),
+    viewerCount,
+    totalViews: record.totalViews,
+    likesCount: record.likesCount,
+    broadcasterOnline,
+    previewImageDataUrl: record.previewImageDataUrl,
+  };
+}
+
+export function listStreams(options: {
+  includeInternal: boolean;
+  status?: 'live' | 'ended' | 'all';
+  categoryId?: string;
+}): LiveStreamPublicDto[] {
+  const statusFilter = options.status || 'all';
+  const catFilter = (options.categoryId || '').trim();
+  const out: LiveStreamPublicDto[] = [];
+
+  for (const record of streamsMap.values()) {
+    if (!options.includeInternal && record.visibility === 'internal') continue;
+    if (statusFilter !== 'all' && record.status !== statusFilter) continue;
+    if (catFilter && catFilter !== 'all' && record.categoryId !== catFilter) continue;
+    out.push(toPublicLiveDto(record));
+  }
+
+  // Sort: live streams first (most viewers, then newest), then ended (most recent)
+  out.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+    if (a.status === 'live' && b.viewerCount !== a.viewerCount) {
+      return b.viewerCount - a.viewerCount;
+    }
+    return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
+  });
+
+  return out;
+}
+
+export function createLiveStream(input: {
+  title: string;
+  description?: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor?: string;
+  visibility?: LiveStreamVisibility;
+  hostUserId: string;
+  hostUsername: string;
+  hostFullName: string;
+  allowChat?: boolean;
+  allowLikes?: boolean;
+  qualityPreset?: '720p' | '480p' | '360p';
+  deviceType?: 'mobile' | 'desktop' | 'unknown';
+}): { record: LiveStreamRecord; dto: LiveStreamPublicDto; broadcasterKey: string } {
+  const id = `live-${Date.now()}-${crypto.randomBytes(5).toString('hex')}`;
+  const broadcasterKey = crypto.randomBytes(24).toString('hex');
+  const nowIso = new Date().toISOString();
+
+  const quality: '720p' | '480p' | '360p' =
+    input.qualityPreset === '480p' || input.qualityPreset === '360p' ? input.qualityPreset : '720p';
+  const deviceType: 'mobile' | 'desktop' | 'unknown' =
+    input.deviceType === 'mobile' || input.deviceType === 'desktop' ? input.deviceType : 'unknown';
+
+  const record: LiveStreamRecord = {
+    id,
+    title: sanitizePlainText(input.title, 140) || 'پخش زنده',
+    description: sanitizePlainText(input.description, 2000),
+    categoryId: sanitizePlainText(input.categoryId, 120),
+    categoryName: sanitizePlainText(input.categoryName, 140) || 'کانال عمومی',
+    categoryColor: sanitizePlainText(input.categoryColor, 32) || 'rose',
+    visibility: input.visibility === 'internal' ? 'internal' : 'public',
+    status: 'live',
+    hostUserId: input.hostUserId,
+    hostUsername: input.hostUsername,
+    hostFullName: sanitizePlainText(input.hostFullName, 120) || input.hostUsername,
+    allowChat: input.allowChat !== false,
+    allowLikes: input.allowLikes !== false,
+    qualityPreset: quality,
+    deviceType,
+    startedAt: nowIso,
+    endedAt: null,
+    durationSeconds: 0,
+    peakViewers: 0,
+    totalViews: 0,
+    likesCount: 0,
+    previewImageDataUrl: null,
+    broadcasterKeyHash: hashBroadcasterKey(broadcasterKey),
+    chatMessages: [],
+  };
+
+  streamsMap.set(id, record);
+  getOrCreateRoom(id);
+  scheduleSave();
+
+  return { record, dto: toPublicLiveDto(record), broadcasterKey };
+}
+
+export function verifyBroadcasterKey(record: LiveStreamRecord, candidateKey: string): boolean {
+  if (!candidateKey || typeof candidateKey !== 'string') return false;
+  try {
+    const a = Buffer.from(record.broadcasterKeyHash, 'hex');
+    const b = Buffer.from(hashBroadcasterKey(candidateKey), 'hex');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+export function updateLiveStreamMeta(
+  streamId: string,
+  patch: {
+    title?: string;
+    description?: string;
+    allowChat?: boolean;
+    allowLikes?: boolean;
+    visibility?: LiveStreamVisibility;
+  }
+): LiveStreamPublicDto | null {
+  const record = streamsMap.get(streamId);
+  if (!record) return null;
+  if (typeof patch.title === 'string') {
+    const cleaned = sanitizePlainText(patch.title, 140);
+    if (cleaned) record.title = cleaned;
+  }
+  if (typeof patch.description === 'string') {
+    record.description = sanitizePlainText(patch.description, 2000);
+  }
+  if (typeof patch.allowChat === 'boolean') record.allowChat = patch.allowChat;
+  if (typeof patch.allowLikes === 'boolean') record.allowLikes = patch.allowLikes;
+  if (patch.visibility === 'public' || patch.visibility === 'internal') {
+    record.visibility = patch.visibility;
+  }
+  scheduleSave();
+  return toPublicLiveDto(record);
+}
+
+export function endLiveStream(streamId: string): LiveStreamPublicDto | null {
+  const record = streamsMap.get(streamId);
+  if (!record) return null;
+  if (record.status !== 'ended') {
+    record.status = 'ended';
+    record.endedAt = new Date().toISOString();
+    record.durationSeconds = Math.max(
+      0,
+      Math.round((new Date(record.endedAt).getTime() - new Date(record.startedAt).getTime()) / 1000)
+    );
+    scheduleSave();
+  }
+  return toPublicLiveDto(record);
+}
+
+export function deleteLiveStreamRecord(streamId: string): boolean {
+  const record = streamsMap.get(streamId);
+  if (!record) return false;
+  roomsMap.delete(streamId);
+  streamsMap.delete(streamId);
+  scheduleSave();
+  return true;
+}
+
+export function recordStreamPreviewFrame(streamId: string, rawDataUrl: unknown): string | null {
+  const record = streamsMap.get(streamId);
+  if (!record || record.status !== 'live') return null;
+  const valid = validatePreviewFrameDataUrl(rawDataUrl);
+  if (!valid) return null;
+  record.previewImageDataUrl = valid;
+  scheduleSave();
+  return valid;
+}
+
+export function incrementStreamLike(streamId: string): number | null {
+  const record = streamsMap.get(streamId);
+  if (!record) return null;
+  record.likesCount = (record.likesCount || 0) + 1;
+  scheduleSave();
+  return record.likesCount;
+}
+
+export function appendStreamChatMessage(
+  streamId: string,
+  payload: {
+    senderName: string;
+    senderUserId?: string | null;
+    isHost: boolean;
+    text: string;
+  }
+): LiveChatMessage | null {
+  const record = streamsMap.get(streamId);
+  if (!record || record.status !== 'live' || !record.allowChat) return null;
+  const cleanText = sanitizePlainText(payload.text, 500);
+  if (!cleanText) return null;
+  const cleanName = sanitizePlainText(payload.senderName, 60) || (payload.isHost ? record.hostFullName : 'مهمان');
+
+  const msg: LiveChatMessage = {
+    id: `msg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    streamId,
+    senderName: cleanName,
+    senderUserId: payload.senderUserId || null,
+    isHost: payload.isHost,
+    text: cleanText,
+    createdAt: new Date().toISOString(),
+  };
+
+  record.chatMessages.push(msg);
+  if (record.chatMessages.length > MAX_CHAT_HISTORY) {
+    record.chatMessages.splice(0, record.chatMessages.length - MAX_CHAT_HISTORY);
+  }
+  scheduleSave();
+  return msg;
+}
+
+export function getIceServersConfig(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+  ];
+  const turnUrl = (process.env.LIVE_TURN_URL || '').trim();
+  const turnUser = (process.env.LIVE_TURN_USERNAME || '').trim();
+  const turnPass = (process.env.LIVE_TURN_CREDENTIAL || '').trim();
+  if (turnUrl) {
+    const entry: RTCIceServer = { urls: turnUrl.split(',').map((u) => u.trim()).filter(Boolean) };
+    if (turnUser) entry.username = turnUser;
+    if (turnPass) entry.credential = turnPass;
+    servers.push(entry);
+  }
+  return servers;
+}

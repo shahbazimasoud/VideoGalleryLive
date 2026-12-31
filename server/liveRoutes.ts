@@ -1,0 +1,333 @@
+import { Router, Request, Response } from 'express';
+import { verifyToken } from './auth';
+import { findUserById, findUserByUsername, getEffectivePolicyForUser, addAuditLog } from './db';
+import {
+  listAllCategories,
+  resolveGalleryPermissions,
+  VideoGalleryActor,
+} from './galleryService';
+import {
+  createLiveStream,
+  deleteLiveStreamRecord,
+  getIceServersConfig,
+  getStreamRecord,
+  incrementStreamLike,
+  listStreams,
+  toPublicLiveDto,
+  updateLiveStreamMeta,
+} from './liveService';
+import { broadcastLobbyEvent, broadcastRoomEvent, notifyStreamEnded } from './liveWsHub';
+
+export const liveRouter = Router();
+
+function extractClientIp(req: Request): string {
+  const raw =
+    (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+    req.socket.remoteAddress ||
+    '127.0.0.1';
+  return raw.replace(/^::ffff:/, '') || '127.0.0.1';
+}
+
+async function resolveOptionalActor(req: Request): Promise<VideoGalleryActor | null> {
+  const authHeader = String(req.headers.authorization || '');
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!token) return null;
+  const payload = verifyToken(token);
+  if (!payload) return null;
+  const userRecord = (await findUserById(payload.userId)) || (await findUserByUsername(payload.username));
+  if (userRecord && userRecord.status === 'disabled') return null;
+
+  const effectivePolicy = await getEffectivePolicyForUser(userRecord || payload).catch(() => null);
+  const cleanUsername = String(userRecord?.username || payload.username || '').trim().toLowerCase();
+  const cleanRole = String(userRecord?.role || payload.role || '').trim().toLowerCase();
+  const isSuperAdmin =
+    cleanUsername === 'admin' ||
+    cleanUsername === String(process.env.ADMIN_USERNAME || 'admin').toLowerCase() ||
+    cleanRole.includes('super admin') ||
+    cleanRole.includes('administrator') ||
+    userRecord?.is_builtin === true ||
+    userRecord?.isSuperAdmin === true ||
+    effectivePolicy?.id === 'policy-super-admin' ||
+    effectivePolicy?.isSuperAdmin === true;
+
+  const rawGroups = userRecord?.groupIds || userRecord?.group_ids || userRecord?.groups || payload.groups || [];
+  const groupIds = Array.isArray(rawGroups) ? rawGroups.map(String) : [];
+
+  return {
+    userId: String(userRecord?.id || payload.userId || payload.username),
+    username: String(userRecord?.username || payload.username),
+    fullName: String(userRecord?.fullName || userRecord?.full_name || payload.username),
+    role: String(userRecord?.role || payload.role || 'User'),
+    groupIds,
+    isSuperAdmin,
+    policy: effectivePolicy,
+    clientIp: extractClientIp(req),
+  };
+}
+
+async function requireActor(req: Request, res: Response): Promise<VideoGalleryActor | null> {
+  const actor = await resolveOptionalActor(req);
+  if (!actor) {
+    res.status(401).json({ success: false, error: 'احراز هویت الزامی است.' });
+    return null;
+  }
+  return actor;
+}
+
+// Public ICE configuration for WebRTC connections
+liveRouter.get('/live/ice-servers', (_req: Request, res: Response) => {
+  return res.json({
+    success: true,
+    iceServers: getIceServersConfig(),
+  });
+});
+
+// List active / ended live streams
+liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
+  try {
+    const actor = await resolveOptionalActor(req);
+    const rawStatus = String(req.query.status || 'all').toLowerCase();
+    const status: 'live' | 'ended' | 'all' =
+      rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
+    const categoryId = String(req.query.categoryId || '').trim();
+    const streams = listStreams({
+      includeInternal: Boolean(actor),
+      status,
+      categoryId,
+    });
+    const activeCount = streams.filter((s) => s.status === 'live').length;
+    return res.json({
+      success: true,
+      streams,
+      activeCount,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت پخش‌های زنده' });
+  }
+});
+
+// Get single live stream detail + recent chat messages
+liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) => {
+  try {
+    const actor = await resolveOptionalActor(req);
+    const record = getStreamRecord(String(req.params.id || '').trim());
+    if (!record) {
+      return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+    }
+    if (record.visibility === 'internal' && !actor) {
+      return res.status(401).json({ success: false, error: 'برای مشاهده این پخش زنده باید وارد شوید.' });
+    }
+    return res.json({
+      success: true,
+      stream: toPublicLiveDto(record),
+      chatMessages: record.chatMessages.slice(-100),
+      iceServers: getIceServersConfig(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت اطلاعات پخش زنده' });
+  }
+});
+
+// Create / start a live stream in a channel
+liveRouter.post('/live/streams', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  try {
+    const categories = await listAllCategories();
+    const perms = resolveGalleryPermissions(actor, categories);
+    const requestedCatId = String(req.body?.categoryId || '').trim();
+    const targetCategory = categories.find((c) => c.id === requestedCatId);
+
+    if (!targetCategory) {
+      return res.status(400).json({ success: false, error: 'کانال یا دسته‌بندی انتخاب‌شده معتبر نیست.' });
+    }
+
+    const canBroadcastInCat =
+      perms.isSuperAdmin ||
+      perms.canUploadVideos ||
+      perms.canUploadToCategoryIds.includes(targetCategory.id);
+
+    if (!canBroadcastInCat) {
+      return res.status(403).json({
+        success: false,
+        error: 'شما مجوز شروع پخش زنده در این کانال را ندارید.',
+      });
+    }
+
+    const title = String(req.body?.title || '').trim();
+    if (!title) {
+      return res.status(400).json({ success: false, error: 'عنوان پخش زنده الزامی است.' });
+    }
+
+    const { dto, broadcasterKey } = createLiveStream({
+      title,
+      description: typeof req.body?.description === 'string' ? req.body.description : '',
+      categoryId: targetCategory.id,
+      categoryName: targetCategory.name,
+      categoryColor: targetCategory.color || 'rose',
+      visibility: req.body?.visibility === 'internal' ? 'internal' : 'public',
+      hostUserId: actor.userId,
+      hostUsername: actor.username,
+      hostFullName: actor.fullName || actor.username,
+      allowChat: req.body?.allowChat !== false,
+      allowLikes: req.body?.allowLikes !== false,
+      qualityPreset: req.body?.qualityPreset,
+      deviceType: req.body?.deviceType,
+    });
+
+    broadcastLobbyEvent('live:started', dto);
+
+    addAuditLog({
+      action: 'LIVE_STREAM_STARTED',
+      username: actor.username,
+      ip_address: actor.clientIp,
+      details: `شروع پخش زنده «${dto.title}» در کانال «${dto.categoryName}»`,
+      level: 'info',
+    }).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      stream: dto,
+      broadcasterKey,
+      iceServers: getIceServersConfig(),
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در شروع پخش زنده' });
+  }
+});
+
+// Update stream metadata (title, description, chat/like toggles)
+liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (!actor.isSuperAdmin && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر ارشد مجاز به ویرایش این پخش است.' });
+  }
+
+  const updated = updateLiveStreamMeta(streamId, {
+    title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+    description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+    allowChat: typeof req.body?.allowChat === 'boolean' ? req.body.allowChat : undefined,
+    allowLikes: typeof req.body?.allowLikes === 'boolean' ? req.body.allowLikes : undefined,
+    visibility:
+      req.body?.visibility === 'public' || req.body?.visibility === 'internal'
+        ? req.body.visibility
+        : undefined,
+  });
+
+  if (updated) {
+    broadcastRoomEvent(streamId, { type: 'live:updated', stream: updated });
+    broadcastLobbyEvent('live:updated', updated);
+  }
+  return res.json({ success: true, stream: updated });
+});
+
+// End an active live stream
+liveRouter.post('/live/streams/:id/end', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (!actor.isSuperAdmin && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر ارشد مجاز به پایان دادن این پخش است.' });
+  }
+
+  notifyStreamEnded(streamId);
+
+  addAuditLog({
+    action: 'LIVE_STREAM_ENDED',
+    username: actor.username,
+    ip_address: actor.clientIp,
+    details: `پایان پخش زنده «${record.title}» (اوج بینندگان: ${record.peakViewers})`,
+    level: 'info',
+  }).catch(() => {});
+
+  return res.json({
+    success: true,
+    stream: toPublicLiveDto(record),
+  });
+});
+
+// Like a live stream (HTTP fallback alongside WS)
+liveRouter.post('/live/public/streams/:id/like', async (req: Request, res: Response) => {
+  const actor = await resolveOptionalActor(req);
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (record.visibility === 'internal' && !actor) {
+    return res.status(401).json({ success: false, error: 'احراز هویت الزامی است.' });
+  }
+  if (!record.allowLikes) {
+    return res.status(403).json({ success: false, error: 'لایک برای این پخش غیرفعال است.' });
+  }
+  const likesCount = incrementStreamLike(streamId);
+  if (likesCount !== null) {
+    broadcastRoomEvent(streamId, { type: 'live:reaction', streamId, likesCount });
+    broadcastLobbyEvent('live:updated', toPublicLiveDto(record));
+  }
+  return res.json({ success: true, likesCount: likesCount ?? record.likesCount });
+});
+
+// List channels the current actor can broadcast into
+liveRouter.get('/live/channels', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+  try {
+    const categories = await listAllCategories();
+    const perms = resolveGalleryPermissions(actor, categories);
+    const channels = categories
+      .filter(
+        (c) =>
+          perms.isSuperAdmin ||
+          perms.canUploadVideos ||
+          perms.canUploadToCategoryIds.includes(c.id)
+      )
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        color: c.color || 'rose',
+        parentId: c.parentId || null,
+        visibility: c.visibility || 'public',
+      }));
+    return res.json({
+      success: true,
+      canGoLive: channels.length > 0 && (perms.isSuperAdmin || perms.canUploadVideos || perms.canUploadToCategoryIds.length > 0),
+      channels,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت کانال‌های مجاز' });
+  }
+});
+
+// Delete an ended live stream record
+liveRouter.delete('/live/streams/:id', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (!actor.isSuperAdmin && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'شما مجاز به حذف این رکورد نیستید.' });
+  }
+  if (record.status === 'live') {
+    notifyStreamEnded(streamId);
+  }
+  deleteLiveStreamRecord(streamId);
+  return res.json({ success: true });
+});

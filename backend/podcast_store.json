@@ -1,0 +1,70 @@
+{
+  "settings": {
+    "storagePath": "/app/applet/backend/podcast_media",
+    "maxFileSizeMb": 512,
+    "allowedExtensions": [
+      "mp3",
+      "m4a",
+      "wav",
+      "ogg",
+      "aac",
+      "flac",
+      "opus",
+      "webm"
+    ],
+    "publicPodcastEnabled": true,
+    "publicSectionTitle": "پادکست‌های سازمانی",
+    "publicSectionSubtitle": "گفت‌وگوها، خلاصه‌های صوتی، آموزش‌های کوتاه و روایت‌های تیم‌های سازمان",
+    "allowAnonymousDownload": false,
+    "updatedAt": "2026-12-31T14:45:59.483Z",
+    "updatedBy": "system"
+  },
+  "categories": [
+    {
+      "id": "pcat-tech",
+      "slug": "tech-talks",
+      "name": "گفت‌وگوهای فناوری",
+      "description": "بحث‌های فنی، معرفی فناوری‌های نوین و تجربه‌های تیم فناوری اطلاعات.",
+      "ownerDepartment": "فناوری اطلاعات",
+      "parentId": null,
+      "featuredEpisodeId": null,
+      "visibility": "public",
+      "coverPath": "",
+      "sortOrder": 1,
+      "createdAt": "2026-12-31T14:45:59.483Z",
+      "updatedAt": "2026-12-31T14:45:59.483Z"
+    },
+    {
+      "id": "pcat-culture",
+      "slug": "culture-and-people",
+      "name": "فرهنگ و منابع انسانی",
+      "description": "داستان همکاران، آموزش مهارت‌های نرم، مدیریت زمان و معرفی واحدها.",
+      "ownerDepartment": "منابع انسانی",
+      "parentId": null,
+      "featuredEpisodeId": null,
+      "visibility": "public",
+      "coverPath": "",
+      "sortOrder": 2,
+      "createdAt": "2026-12-31T14:45:59.483Z",
+      "updatedAt": "2026-12-31T14:45:59.483Z"
+    },
+    {
+      "id": "pcat-updates",
+      "slug": "leadership-briefs",
+      "name": "گزارش‌ها و خلاصه‌های مدیریتی",
+      "description": "خلاصه صوتی جلسات کلیدی، اطلاعیه‌های مهم و چشم‌انداز سازمانی.",
+      "ownerDepartment": "روابط عمومی",
+      "parentId": null,
+      "featuredEpisodeId": null,
+      "visibility": "public",
+      "coverPath": "",
+      "sortOrder": 3,
+      "createdAt": "2026-12-31T14:45:59.483Z",
+      "updatedAt": "2026-12-31T14:45:59.483Z"
+    }
+  ],
+  "episodes": [],
+  "likesByEpisode": {},
+  "analyticsEvents": [],
+  "reports": []
+}

@@ -1,0 +1,263 @@
+import { getAuthToken } from './httpAuth';
+
+export type LiveStreamStatus = 'live' | 'ended';
+export type LiveStreamVisibility = 'public' | 'internal';
+export type LiveQualityPreset = '720p' | '480p' | '360p';
+
+export interface LiveChatMessageDto {
+  id: string;
+  streamId: string;
+  senderName: string;
+  senderUserId?: string | null;
+  isHost: boolean;
+  text: string;
+  createdAt: string;
+}
+
+export interface LiveStreamDto {
+  id: string;
+  title: string;
+  description: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor?: string;
+  visibility: LiveStreamVisibility;
+  status: LiveStreamStatus;
+  hostUserId: string;
+  hostUsername: string;
+  hostFullName: string;
+  allowChat: boolean;
+  allowLikes: boolean;
+  qualityPreset: LiveQualityPreset;
+  deviceType: 'mobile' | 'desktop' | 'unknown';
+  startedAt: string;
+  endedAt: string | null;
+  durationSeconds: number;
+  peakViewers: number;
+  viewerCount: number;
+  totalViews: number;
+  likesCount: number;
+  broadcasterOnline: boolean;
+  previewImageDataUrl: string | null;
+}
+
+export interface LiveChannelOption {
+  id: string;
+  name: string;
+  color?: string;
+  parentId?: string | null;
+  visibility?: string;
+}
+
+export interface MediaDeviceOption {
+  deviceId: string;
+  label: string;
+  kind: 'videoinput' | 'audioinput';
+}
+
+function authHeaders(json = true): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (json) headers['Content-Type'] = 'application/json';
+  const token = getAuthToken();
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
+async function parseJson<T = any>(res: Response): Promise<T> {
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(res.ok ? 'پاسخ نامعتبر از سرور دریافت شد.' : `خطای سرور (${res.status})`);
+  }
+  if (!res.ok || data?.success === false) {
+    throw new Error(data?.error || `خطا در ارتباط با سرور (${res.status})`);
+  }
+  return data as T;
+}
+
+export function getLiveWsUrl(): string {
+  if (typeof window === 'undefined') return 'ws://localhost:3000/ws/live';
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/live`;
+}
+
+export function detectDeviceKind(): 'mobile' | 'desktop' {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent || '';
+  const isMobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isIpadDesktop =
+    navigator.platform === 'MacIntel' && typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1;
+  return isMobileUa || isIpadDesktop ? 'mobile' : 'desktop';
+}
+
+export function getQualityVideoDimensions(preset: LiveQualityPreset): {
+  width: { ideal: number };
+  height: { ideal: number };
+  frameRate: { ideal: number; max: number };
+} {
+  if (preset === '360p') {
+    return {
+      width: { ideal: 640 },
+      height: { ideal: 360 },
+      frameRate: { ideal: 24, max: 30 },
+    };
+  }
+  if (preset === '480p') {
+    return {
+      width: { ideal: 854 },
+      height: { ideal: 480 },
+      frameRate: { ideal: 24, max: 30 },
+    };
+  }
+  return {
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    frameRate: { ideal: 30, max: 30 },
+  };
+}
+
+export function getMediaSupportError(isEn: boolean): string | null {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return isEn ? 'Media capture is unavailable.' : 'دسترسی به دوربین در این محیط ممکن نیست.';
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    if (!window.isSecureContext) {
+      return isEn
+        ? 'Camera & microphone access requires HTTPS (or localhost). Please open the panel over HTTPS.'
+        : 'دسترسی به دوربین و میکروفون نیازمند اتصال امن HTTPS (یا localhost) است. لطفاً پنل را با آدرس https:// باز کنید.';
+    }
+    return isEn
+      ? 'Your browser does not support camera live streaming.'
+      : 'مرورگر شما از پخش زنده با دوربین پشتیبانی نمی‌کند.';
+  }
+  return null;
+}
+
+export async function listConnectedMediaDevices(isEn: boolean): Promise<{
+  cameras: MediaDeviceOption[];
+  microphones: MediaDeviceOption[];
+}> {
+  if (!navigator.mediaDevices?.enumerateDevices) {
+    return { cameras: [], microphones: [] };
+  }
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  let camIdx = 1;
+  let micIdx = 1;
+  const cameras: MediaDeviceOption[] = [];
+  const microphones: MediaDeviceOption[] = [];
+
+  for (const d of devices) {
+    if (d.kind === 'videoinput') {
+      cameras.push({
+        deviceId: d.deviceId,
+        label: d.label || (isEn ? `Camera ${camIdx++}` : `دوربین ${camIdx++}`),
+        kind: 'videoinput',
+      });
+    } else if (d.kind === 'audioinput') {
+      microphones.push({
+        deviceId: d.deviceId,
+        label: d.label || (isEn ? `Microphone ${micIdx++}` : `میکروفون ${micIdx++}`),
+        kind: 'audioinput',
+      });
+    }
+  }
+  return { cameras, microphones };
+}
+
+export function formatLiveDuration(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (h > 0) return `${h}:${pad(m)}:${pad(s)}`;
+  return `${pad(m)}:${pad(s)}`;
+}
+
+export function buildLiveShareUrl(streamId: string): string {
+  if (typeof window === 'undefined') return `/?live=${encodeURIComponent(streamId)}`;
+  const url = new URL(window.location.href);
+  url.pathname = '/';
+  url.search = '';
+  url.searchParams.set('live', streamId);
+  return url.toString();
+}
+
+export async function fetchLiveStreams(params?: {
+  status?: 'live' | 'ended' | 'all';
+  categoryId?: string;
+}): Promise<{ streams: LiveStreamDto[]; activeCount: number }> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.categoryId) qs.set('categoryId', params.categoryId);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`/api/live/public/streams${suffix}`, { headers: authHeaders(false) });
+  return parseJson(res);
+}
+
+export async function fetchLiveStreamDetail(streamId: string): Promise<{
+  stream: LiveStreamDto;
+  chatMessages: LiveChatMessageDto[];
+  iceServers: RTCIceServer[];
+}> {
+  const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}`, {
+    headers: authHeaders(false),
+  });
+  return parseJson(res);
+}
+
+export async function fetchLiveChannels(): Promise<{
+  canGoLive: boolean;
+  channels: LiveChannelOption[];
+}> {
+  const res = await fetch('/api/live/channels', { headers: authHeaders(false) });
+  return parseJson(res);
+}
+
+export async function createLiveStream(payload: {
+  title: string;
+  description?: string;
+  categoryId: string;
+  visibility?: LiveStreamVisibility;
+  allowChat?: boolean;
+  allowLikes?: boolean;
+  qualityPreset?: LiveQualityPreset;
+  deviceType?: 'mobile' | 'desktop';
+}): Promise<{
+  stream: LiveStreamDto;
+  broadcasterKey: string;
+  iceServers: RTCIceServer[];
+}> {
+  const res = await fetch('/api/live/streams', {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function endLiveStreamApi(streamId: string): Promise<{ stream: LiveStreamDto }> {
+  const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}/end`, {
+    method: 'POST',
+    headers: authHeaders(true),
+  });
+  return parseJson(res);
+}
+
+export async function likeLiveStreamApi(streamId: string): Promise<{ likesCount: number }> {
+  const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}/like`, {
+    method: 'POST',
+    headers: authHeaders(true),
+  });
+  return parseJson(res);
+}
+
+export async function deleteLiveStreamApi(streamId: string): Promise<{ success: boolean }> {
+  const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}`, {
+    method: 'DELETE',
+    headers: authHeaders(false),
+  });
+  return parseJson(res);
+}

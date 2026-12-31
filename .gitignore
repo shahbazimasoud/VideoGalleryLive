@@ -1,0 +1,16 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+data/video_gallery/
+data/live_streams.json
+data/live_streams.json.tmp
+backend/video_gallery_store.json
+backend/database_store.json
+backend/server_backups/
+database_store.json
+*.tmp

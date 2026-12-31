@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VideoGallery — گالری ویدیوهای سازمانی</title>
+    <meta name="description" content="پورتال یوتیوب سازمانی برای دسته‌بندی، جستجو، آپلود و پخش امن ویدیوهای آموزشی و داخلی واحدهای سازمان" />
+    <meta property="og:title" content="VideoGallery — گالری ویدیوهای سازمانی" />
+    <meta property="og:description" content="پورتال یوتیوب سازمانی برای دسته‌بندی، جستجو، آپلود و پخش امن ویدیوهای آموزشی و داخلی واحدهای سازمان" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Vazirmatn:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  </head>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #060911;
+      color: #f1f5f9;
+      font-family: "Vazirmatn", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      overflow-x: hidden;
+      overflow-y: auto;
+    }
+    html[data-boot-theme="light"],
+    html[data-boot-theme="light"] body {
+      background-color: #f8fafc;
+      color: #0f172a;
+    }
+    #initial-loader,
+    .vg-loader-fullscreen {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 42%, rgba(244, 63, 94, 0.12) 0%, transparent 46%),
+        radial-gradient(circle at 60% 58%, rgba(99, 102, 241, 0.10) 0%, transparent 48%),
+        radial-gradient(circle at 50% 45%, #111827 0%, #060911 76%);
+      color: #f8fafc;
+      z-index: 99999;
+      user-select: none;
+    }
+    #initial-loader[data-theme="light"],
+    .vg-loader-fullscreen[data-theme="light"] {
+      background:
+        radial-gradient(circle at 50% 42%, rgba(244, 63, 94, 0.09) 0%, transparent 46%),
+        radial-gradient(circle at 60% 58%, rgba(99, 102, 241, 0.08) 0%, transparent 48%),
+        radial-gradient(circle at 50% 45%, #ffffff 0%, #eef2f7 78%);
+      color: #0f172a;
+    }
+    .vg-loader-stage {
+      position: relative;
+      width: 160px;
+      height: 160px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .vg-loader-aura {
+      position: absolute;
+      width: 220px;
+      height: 220px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(244, 63, 94, 0.30) 0%, rgba(168, 85, 247, 0.20) 40%, transparent 72%);
+      filter: blur(22px);
+      animation: vgAuraBreath 2.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+      pointer-events: none;
+    }
+    [data-theme="light"] .vg-loader-aura {
+      background: radial-gradient(circle, rgba(244, 63, 94, 0.20) 0%, rgba(99, 102, 241, 0.14) 42%, transparent 72%);
+    }
+    @keyframes vgAuraBreath {
+      0%, 100% { transform: scale(0.88); opacity: 0.5; }
+      50% { transform: scale(1.14); opacity: 0.92; }
+    }
+    .vg-loader-wave-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      display: block;
+      pointer-events: none;
+    }
+    .vg-loader-wave-group {
+      filter: drop-shadow(0 0 12px rgba(244, 63, 94, 0.42));
+    }
+    [data-theme="light"] .vg-loader-wave-group {
+      filter: drop-shadow(0 0 10px rgba(225, 29, 72, 0.28));
+    }
+    .vg-loader-disc {
+      position: relative;
+      width: 86px;
+      height: 86px;
+      border-radius: 50%;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65), 0 0 0 2.5px #161822;
+      background-color: #161822;
+      z-index: 2;
+    }
+    [data-theme="light"] .vg-loader-disc {
+      box-shadow: 0 12px 30px rgba(15, 23, 42, 0.26), 0 0 0 2.5px #ffffff;
+      background-color: #ffffff;
+    }
+    .vg-loader-disc-bg {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #f43f5e 0%, #c026d3 52%, #4f46e5 100%);
+    }
+    .vg-loader-disc-scrim {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.28);
+    }
+    .vg-loader-play-icon {
+      position: relative;
+      z-index: 2;
+      color: #ffffff !important;
+      fill: #ffffff !important;
+      transform: translateX(2px);
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+    }
+    .vg-loader-brand {
+      margin-top: 24px;
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    [data-theme="light"] .vg-loader-brand {
+      color: #0f172a;
+    }
+    .vg-loader-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #fb7185, #8b5cf6);
+      box-shadow: 0 0 10px rgba(244, 63, 94, 0.75);
+      animation: vgDotBeat 1.4s ease-in-out infinite;
+    }
+    @keyframes vgDotBeat {
+      0%, 100% { transform: scale(0.88); opacity: 0.7; }
+      50% { transform: scale(1.18); opacity: 1; }
+    }
+    .vg-loader-status {
+      margin-top: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: #94a3b8;
+      letter-spacing: 0.01em;
+    }
+    [data-theme="light"] .vg-loader-status {
+      color: #64748b;
+    }
+    .vg-loader-progress {
+      margin-top: 18px;
+      width: 148px;
+      height: 3px;
+      border-radius: 9999px;
+      background: rgba(148, 163, 184, 0.22);
+      overflow: hidden;
+      position: relative;
+    }
+    [data-theme="light"] .vg-loader-progress {
+      background: rgba(15, 23, 42, 0.10);
+    }
+    .vg-loader-progress::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      height: 100%;
+      width: 44%;
+      border-radius: 9999px;
+      background: linear-gradient(90deg, #f43f5e, #a855f7, #6366f1);
+      animation: vgProgressSlide 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+    }
+    @keyframes vgProgressSlide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(250%); }
+    }
+  </style>
+  <body>
+    <div id="root">
+      <div id="initial-loader" class="vg-wave-loader-ui" data-theme="light">
+        <div class="vg-loader-stage">
+          <div class="vg-loader-aura"></div>
+
+          <!-- Dual Animated Organic Circular Wave Ring (matching CircularWaveOrb) -->
+          <svg
+            width="160"
+            height="160"
+            viewBox="0 0 160 160"
+            class="vg-loader-wave-svg"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient id="vg-boot-wave-pri" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop id="vg-boot-pri-0" offset="0%" stop-color="#e11d48" />
+                <stop id="vg-boot-pri-1" offset="55%" stop-color="#c026d3" />
+                <stop id="vg-boot-pri-2" offset="100%" stop-color="#7c3aed" />
+              </linearGradient>
+              <linearGradient id="vg-boot-wave-sec" x1="100%" y1="0%" x2="0%" y2="100%">
+                <stop id="vg-boot-sec-0" offset="0%" stop-color="#6366f1" />
+                <stop id="vg-boot-sec-1" offset="50%" stop-color="#a855f7" />
+                <stop id="vg-boot-sec-2" offset="100%" stop-color="#ec4899" />
+              </linearGradient>
+            </defs>
+
+            <g class="vg-loader-wave-group">
+              <path
+                id="vg-boot-sec-fill"
+                d=""
+                fill="url(#vg-boot-wave-sec)"
+                fill-rule="evenodd"
+                fill-opacity="0.54"
+              />
+              <path
+                id="vg-boot-pri-fill"
+                d=""
+                fill="url(#vg-boot-wave-pri)"
+                fill-rule="evenodd"
+                fill-opacity="0.8"
+              />
+              <path
+                id="vg-boot-sec-contour"
+                d=""
+                fill="none"
+                stroke="url(#vg-boot-wave-sec)"
+                stroke-width="1.6"
+                stroke-opacity="0.92"
+                stroke-linejoin="round"
+              />
+              <path
+                id="vg-boot-pri-contour"
+                d=""
+                fill="none"
+                stroke="rgba(255,255,255,0.52)"
+                stroke-width="1.15"
+                stroke-linejoin="round"
+              />
+            </g>
+
+            <circle
+              id="vg-boot-track"
+              cx="80"
+              cy="80"
+              r="48"
+              fill="none"
+              stroke="rgba(15, 23, 42, 0.14)"
+              stroke-width="3.2"
+            />
+          </svg>
+
+          <!-- Central Circular Disc with pure white Play icon -->
+          <div class="vg-loader-disc">
+            <div class="vg-loader-disc-bg"></div>
+            <div class="vg-loader-disc-scrim"></div>
+            <svg
+              width="30"
+              height="30"
+              viewBox="0 0 24 24"
+              class="vg-loader-play-icon"
+              fill="#ffffff"
+              stroke="#ffffff"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="6 3 20 12 6 21 6 3" />
+            </svg>
+          </div>
+        </div>
+
+        <div class="vg-loader-brand" id="init-loader-title">
+          <span class="vg-loader-dot"></span>
+          <span id="init-loader-title-text">Loading Page...</span>
+        </div>
+        <div class="vg-loader-status" id="init-loader-status">Please wait, preparing VideoGallery...</div>
+        <div class="vg-loader-progress" aria-hidden="true"></div>
+      </div>
+    </div>
+    <script>
+      (function() {
+        try {
+          window.__VG_LOADER_EPOCH__ = Date.now();
+
+          var userCustomizedLang = localStorage.getItem('user_customized_language') === 'true';
+          var savedLang = localStorage.getItem('app_language');
+          var rawSettings = localStorage.getItem('nettopology_general_settings_v1');
+          var parsedSettings = null;
+          if (rawSettings) {
+            try { parsedSettings = JSON.parse(rawSettings); } catch (e) {}
+          }
+
+          // Detect Theme (Light / Dark) immediately before paint
+          var userCustomizedTheme = localStorage.getItem('user_customized_theme') === 'true';
+          var savedPanelTheme = localStorage.getItem('panel_theme');
+          var savedThemeMode = localStorage.getItem('theme_mode');
+          var isLight = true;
+          if (userCustomizedTheme && savedPanelTheme) {
+            isLight = (savedPanelTheme === 'light');
+          } else if (parsedSettings && parsedSettings.defaultTheme) {
+            isLight = (parsedSettings.defaultTheme === 'light');
+          } else if (savedThemeMode === 'dark' || (savedPanelTheme && savedPanelTheme !== 'light')) {
+            isLight = false;
+          }
+
+          var loaderEl = document.getElementById('initial-loader');
+          var themeStr = isLight ? 'light' : 'dark';
+          if (loaderEl) loaderEl.setAttribute('data-theme', themeStr);
+          document.documentElement.setAttribute('data-boot-theme', themeStr);
+
+          // Apply matching CircularWaveOrb palette tokens to pre-React SVG gradients
+          var setStop = function(id, color) {
+            var el = document.getElementById(id);
+            if (el) el.setAttribute('stop-color', color);
+          };
+          setStop('vg-boot-pri-0', isLight ? '#e11d48' : '#fb7185');
+          setStop('vg-boot-pri-1', isLight ? '#c026d3' : '#e879f9');
+          setStop('vg-boot-pri-2', isLight ? '#7c3aed' : '#a78bfa');
+          setStop('vg-boot-sec-0', isLight ? '#6366f1' : '#38bdf8');
+          setStop('vg-boot-sec-1', isLight ? '#a855f7' : '#c084fc');
+          setStop('vg-boot-sec-2', isLight ? '#ec4899' : '#f472b6');
+
+          var trackEl = document.getElementById('vg-boot-track');
+          if (trackEl) trackEl.setAttribute('stroke', isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.18)');
+
+          var secFillEl = document.getElementById('vg-boot-sec-fill');
+          var priFillEl = document.getElementById('vg-boot-pri-fill');
+          var secContourEl = document.getElementById('vg-boot-sec-contour');
+          var priContourEl = document.getElementById('vg-boot-pri-contour');
+          if (secFillEl) secFillEl.setAttribute('fill-opacity', isLight ? '0.54' : '0.62');
+          if (priFillEl) priFillEl.setAttribute('fill-opacity', isLight ? '0.8' : '0.85');
+
+          // Animate dual organic closed polar waves immediately; stops cleanly once React mounts
+          var CENTER = 80;
+          var BASE_RADIUS = 48;
+          var SAMPLES = 128;
+          var MAX_WAVE_AMP = 21;
+          var WAVE_SPEED = 3.2;
+
+          var drawWaves = function() {
+            var phase = (((Date.now() - window.__VG_LOADER_EPOCH__) / 1000) * WAVE_SPEED) % (Math.PI * 200);
+            var pPts = new Array(SAMPLES);
+            var sPts = new Array(SAMPLES);
+            var iPts = new Array(SAMPLES);
+
+            for (var i = 0; i < SAMPLES; i++) {
+              var theta = (i / SAMPLES) * Math.PI * 2;
+              var cos = Math.cos(theta);
+              var sin = Math.sin(theta);
+
+              var pRaw =
+                0.5 * (0.5 + 0.5 * Math.sin(theta * 5 - phase * 1.1)) +
+                0.3 * (0.5 + 0.5 * Math.sin(theta * 9 + phase * 0.7 + 1.4)) +
+                0.2 * (0.5 + 0.5 * Math.sin(theta * 3 - phase * 0.4 + 2.8));
+              var pMod = 0.58 + 0.52 * (0.5 + 0.5 * Math.sin(theta * 2 + phase * 0.45));
+              var pR = Math.min(CENTER - 2.0, BASE_RADIUS + MAX_WAVE_AMP * Math.min(1.18, pRaw * pMod));
+              pPts[i] = (i === 0 ? 'M ' : 'L ') + (CENTER + pR * cos).toFixed(2) + ' ' + (CENTER + pR * sin).toFixed(2);
+
+              var sRaw =
+                0.46 * (0.5 + 0.5 * Math.sin(theta * 7 - phase * 1.35 + 2.1)) +
+                0.34 * (0.5 + 0.5 * Math.sin(theta * 4 + phase * 0.85 + 0.7)) +
+                0.2 * (0.5 + 0.5 * Math.sin(theta * 11 - phase * 0.55 + 4.0));
+              var sMod = 0.45 + 0.75 * (0.5 + 0.5 * Math.sin(theta * 3 - phase * 0.58 + 1.9));
+              var sR = Math.min(CENTER - 1.6, BASE_RADIUS + MAX_WAVE_AMP * Math.min(1.24, sRaw * sMod));
+              sPts[i] = (i === 0 ? 'M ' : 'L ') + (CENTER + sR * cos).toFixed(2) + ' ' + (CENTER + sR * sin).toFixed(2);
+
+              var ix = CENTER + (BASE_RADIUS - 2.6) * cos;
+              var iy = CENTER + (BASE_RADIUS - 2.6) * sin;
+              iPts[i] = (i === 0 ? 'M ' : 'L ') + ix.toFixed(2) + ' ' + iy.toFixed(2);
+            }
+
+            var pClosed = pPts.join(' ') + ' Z';
+            var sClosed = sPts.join(' ') + ' Z';
+            var innerClosed = iPts.join(' ') + ' Z';
+
+            if (priFillEl) priFillEl.setAttribute('d', pClosed + ' ' + innerClosed);
+            if (priContourEl) priContourEl.setAttribute('d', pClosed);
+            if (secFillEl) secFillEl.setAttribute('d', sClosed + ' ' + innerClosed);
+            if (secContourEl) secContourEl.setAttribute('d', sClosed);
+          };
+
+          drawWaves();
+
+          var prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          if (!prefersReduced) {
+            var tick = function() {
+              if (!document.getElementById('initial-loader')) return;
+              drawWaves();
+              requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
+          }
+
+          // Detect Language
+          var lang = '';
+          if (userCustomizedLang && (savedLang === 'fa' || savedLang === 'en')) {
+            lang = savedLang;
+          } else if (parsedSettings && (parsedSettings.defaultLanguage === 'fa' || parsedSettings.defaultLanguage === 'en')) {
+            lang = parsedSettings.defaultLanguage;
+          } else if (savedLang === 'fa' || savedLang === 'en') {
+            lang = savedLang;
+          }
+
+          // Early background pre-fetch if settings not yet cached
+          if (!rawSettings) {
+            window.__INITIAL_SETTINGS_PROMISE__ = fetch('/api/settings/general')
+              .then(function(res) { return res.ok ? res.json() : null; })
+              .then(function(data) {
+                if (data && data.settings) {
+                  try {
+                    if (data.settings.loginVisualMode) localStorage.setItem('nettopology_login_visual_mode_v1', data.settings.loginVisualMode);
+                    if (data.settings.loginAnimationType) localStorage.setItem('nettopology_login_anim_type_v1', data.settings.loginAnimationType);
+                    if (data.settings.loginImageMode) localStorage.setItem('nettopology_login_image_mode_v1', data.settings.loginImageMode);
+                    if (data.settings.loginSelectedImageId !== undefined) localStorage.setItem('nettopology_login_selected_image_id_v1', data.settings.loginSelectedImageId);
+                    localStorage.setItem('nettopology_general_settings_v1', JSON.stringify(data.settings));
+                    if (!userCustomizedLang && data.settings.defaultLanguage) {
+                      localStorage.setItem('app_language', data.settings.defaultLanguage);
+                    }
+                  } catch (e) {}
+                  return data.settings;
+                }
+                return null;
+              })
+              .catch(function() { return null; });
+          }
+
+          if (!lang) lang = 'fa';
+          var isFa = (lang === 'fa');
+          var titleEl = document.getElementById('init-loader-title-text');
+          var statusEl = document.getElementById('init-loader-status');
+
+          if (isFa) {
+            if (loaderEl) loaderEl.setAttribute('dir', 'rtl');
+            if (titleEl) titleEl.textContent = 'در حال بارگذاری...';
+            if (statusEl) statusEl.textContent = 'لطفاً شکیبا باشید، در حال آماده‌سازی گالری ویدیو...';
+          } else {
+            if (loaderEl) loaderEl.setAttribute('dir', 'ltr');
+            if (titleEl) titleEl.textContent = 'Loading...';
+            if (statusEl) statusEl.textContent = 'Please wait, preparing VideoGallery...';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

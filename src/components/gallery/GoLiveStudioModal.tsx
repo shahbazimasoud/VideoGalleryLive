@@ -1,0 +1,1520 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  Radio,
+  X,
+  Camera,
+  Mic,
+  MicOff,
+  Video as VideoIcon,
+  VideoOff,
+  SwitchCamera,
+  MonitorUp,
+  Smartphone,
+  Laptop,
+  Users,
+  Heart,
+  MessageSquare,
+  Send,
+  Copy,
+  Check,
+  RefreshCw,
+  Loader2,
+  Square,
+  Download,
+  AlertTriangle,
+  Eye,
+  Clock,
+  Circle,
+} from 'lucide-react';
+import {
+  buildLiveShareUrl,
+  createLiveStream,
+  detectDeviceKind,
+  endLiveStreamApi,
+  fetchLiveChannels,
+  formatLiveDuration,
+  getLiveWsUrl,
+  getMediaSupportError,
+  getQualityVideoDimensions,
+  listConnectedMediaDevices,
+  LiveChannelOption,
+  LiveChatMessageDto,
+  LiveQualityPreset,
+  LiveStreamDto,
+  LiveStreamVisibility,
+  MediaDeviceOption,
+} from '../../services/liveApi';
+import { getAuthToken } from '../../services/httpAuth';
+
+interface GoLiveStudioModalProps {
+  open: boolean;
+  isLightMode: boolean;
+  isRtl: boolean;
+  isEn: boolean;
+  defaultCategoryId?: string;
+  onClose: () => void;
+  onStreamStarted?: (stream: LiveStreamDto) => void;
+  onStreamEnded?: (stream: LiveStreamDto) => void;
+}
+
+type StudioStage = 'setup' | 'starting' | 'live' | 'ended';
+
+export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
+  open,
+  isLightMode,
+  isRtl,
+  isEn,
+  defaultCategoryId,
+  onClose,
+  onStreamStarted,
+  onStreamEnded,
+}) => {
+  const deviceKind = useRef<'mobile' | 'desktop'>(detectDeviceKind()).current;
+
+  const [stage, setStage] = useState<StudioStage>('setup');
+  const [channels, setChannels] = useState<LiveChannelOption[]>([]);
+  const [loadingChannels, setLoadingChannels] = useState(false);
+
+  // Form settings
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [categoryId, setCategoryId] = useState('');
+  const [visibility, setVisibility] = useState<LiveStreamVisibility>('public');
+  const [qualityPreset, setQualityPreset] = useState<LiveQualityPreset>('720p');
+  const [allowChat, setAllowChat] = useState(true);
+  const [allowLikes, setAllowLikes] = useState(true);
+  const [recordLocally, setRecordLocally] = useState(false);
+
+  // Media devices & controls
+  const [cameras, setCameras] = useState<MediaDeviceOption[]>([]);
+  const [microphones, setMicrophones] = useState<MediaDeviceOption[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState('');
+  const [selectedMicId, setSelectedMicId] = useState('');
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
+  const [micMuted, setMicMuted] = useState(false);
+  const [cameraOff, setCameraOff] = useState(false);
+  const [screenSharing, setScreenSharing] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [previewReady, setPreviewReady] = useState(false);
+
+  // Live session state
+  const [activeStream, setActiveStream] = useState<LiveStreamDto | null>(null);
+  const [endedSummary, setEndedSummary] = useState<LiveStreamDto | null>(null);
+  const [viewerCount, setViewerCount] = useState(0);
+  const [peakViewers, setPeakViewers] = useState(0);
+  const [likesCount, setLikesCount] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [chatMessages, setChatMessages] = useState<LiveChatMessageDto[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [wsConnected, setWsConnected] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
+  const [recordedExt, setRecordedExt] = useState('webm');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [endingBusy, setEndingBusy] = useState(false);
+  const [showEndConfirm, setShowEndConfirm] = useState(false);
+
+  // Refs for cleanup & live media relay
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const screenTrackRef = useRef<MediaStreamTrack | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const iceServersRef = useRef<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
+  const activeStreamIdRef = useRef<string | null>(null);
+  const broadcasterKeyRef = useRef<string>('');
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<Blob[]>([]);
+  const frameIntervalRef = useRef<number | null>(null);
+  const timerIntervalRef = useRef<number | null>(null);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const switchingDeviceRef = useRef(false);
+
+  const stopAllTracks = useCallback(() => {
+    if (screenTrackRef.current) {
+      try {
+        screenTrackRef.current.stop();
+      } catch {}
+      screenTrackRef.current = null;
+    }
+    if (localStreamRef.current) {
+      for (const t of localStreamRef.current.getTracks()) {
+        try {
+          t.stop();
+        } catch {}
+      }
+      localStreamRef.current = null;
+    }
+    if (previewVideoRef.current) {
+      previewVideoRef.current.srcObject = null;
+    }
+    setPreviewReady(false);
+    setScreenSharing(false);
+  }, []);
+
+  const closeAllPeerConnections = useCallback(() => {
+    for (const pc of peerConnectionsRef.current.values()) {
+      try {
+        pc.close();
+      } catch {}
+    }
+    peerConnectionsRef.current.clear();
+  }, []);
+
+  const clearTimersAndWs = useCallback(() => {
+    if (frameIntervalRef.current !== null) {
+      window.clearInterval(frameIntervalRef.current);
+      frameIntervalRef.current = null;
+    }
+    if (timerIntervalRef.current !== null) {
+      window.clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
+    setWsConnected(false);
+  }, []);
+
+  const stopRecordingAndPrepareDownload = useCallback(() => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    recorderRef.current = null;
+    if (rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {}
+    }
+  }, []);
+
+  const replaceOutgoingVideoTrack = useCallback(async (newTrack: MediaStreamTrack | null) => {
+    if (!newTrack) return;
+    for (const pc of peerConnectionsRef.current.values()) {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (sender) {
+        try {
+          await sender.replaceTrack(newTrack);
+        } catch {}
+      }
+    }
+  }, []);
+
+  const replaceOutgoingAudioTrack = useCallback(async (newTrack: MediaStreamTrack | null) => {
+    if (!newTrack) return;
+    for (const pc of peerConnectionsRef.current.values()) {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'audio');
+      if (sender) {
+        try {
+          await sender.replaceTrack(newTrack);
+        } catch {}
+      }
+    }
+  }, []);
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      const list = await listConnectedMediaDevices(isEn);
+      setCameras(list.cameras);
+      setMicrophones(list.microphones);
+      if (list.cameras.length > 0) {
+        setSelectedCameraId((prev) =>
+          prev && list.cameras.some((c) => c.deviceId === prev) ? prev : list.cameras[0].deviceId
+        );
+      }
+      if (list.microphones.length > 0) {
+        setSelectedMicId((prev) =>
+          prev && list.microphones.some((m) => m.deviceId === prev) ? prev : list.microphones[0].deviceId
+        );
+      }
+    } catch {}
+  }, [isEn]);
+
+  const startLocalPreview = useCallback(
+    async (opts?: { cameraId?: string; micId?: string; facing?: 'user' | 'environment'; preset?: LiveQualityPreset }) => {
+      const supportErr = getMediaSupportError(isEn);
+      if (supportErr) {
+        setMediaError(supportErr);
+        return null;
+      }
+      if (switchingDeviceRef.current) return null;
+      switchingDeviceRef.current = true;
+      setMediaError(null);
+
+      try {
+        const preset = opts?.preset || qualityPreset;
+        const dims = getQualityVideoDimensions(preset);
+        const camId = opts?.cameraId !== undefined ? opts.cameraId : selectedCameraId;
+        const micId = opts?.micId !== undefined ? opts.micId : selectedMicId;
+        const facing = opts?.facing || facingMode;
+
+        const videoConstraint: MediaTrackConstraints = {
+          ...dims,
+          ...(deviceKind === 'mobile' && !camId
+            ? { facingMode: { ideal: facing } }
+            : camId
+            ? { deviceId: { exact: camId } }
+            : { facingMode: { ideal: facing } }),
+        };
+
+        const audioConstraint: MediaTrackConstraints | boolean = micId
+          ? { deviceId: { exact: micId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+          : { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraint,
+            audio: audioConstraint,
+          });
+        } catch {
+          // Graceful fallback if exact deviceId failed (e.g. mobile lens switch)
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { ...dims, facingMode: { ideal: facing } },
+            audio: true,
+          });
+        }
+
+        const prevStream = localStreamRef.current;
+        const newVideoTrack = stream.getVideoTracks()[0] || null;
+        const newAudioTrack = stream.getAudioTracks()[0] || null;
+
+        if (newAudioTrack) newAudioTrack.enabled = !micMuted;
+        if (newVideoTrack) newVideoTrack.enabled = !cameraOff;
+
+        localStreamRef.current = stream;
+        if (previewVideoRef.current) {
+          previewVideoRef.current.srcObject = stream;
+          previewVideoRef.current.play().catch(() => {});
+        }
+        setPreviewReady(true);
+
+        // Hot-swap tracks on active peer connections so viewers aren't dropped
+        if (activeStreamIdRef.current) {
+          if (newVideoTrack) await replaceOutgoingVideoTrack(newVideoTrack);
+          if (newAudioTrack) await replaceOutgoingAudioTrack(newAudioTrack);
+        }
+
+        if (screenTrackRef.current) {
+          try {
+            screenTrackRef.current.stop();
+          } catch {}
+          screenTrackRef.current = null;
+          setScreenSharing(false);
+        }
+
+        if (prevStream && prevStream !== stream) {
+          for (const t of prevStream.getTracks()) {
+            try {
+              t.stop();
+            } catch {}
+          }
+        }
+
+        await refreshDevices();
+        return stream;
+      } catch (err: any) {
+        const msg =
+          err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError'
+            ? isEn
+              ? 'Camera/microphone permission was denied. Please allow access in your browser settings.'
+              : 'دسترسی به دوربین یا میکروفون رد شد. لطفاً در تنظیمات مرورگر اجازه دسترسی را فعال کنید.'
+            : err?.name === 'NotFoundError'
+            ? isEn
+              ? 'No camera or microphone was detected on this device.'
+              : 'هیچ دوربین یا میکروفونی روی این دستگاه شناسایی نشد.'
+            : isEn
+            ? `Unable to access camera: ${err?.message || 'Unknown error'}`
+            : `امکان اتصال به دوربین وجود ندارد: ${err?.message || 'خطای نامشخص'}`;
+        setMediaError(msg);
+        return null;
+      } finally {
+        switchingDeviceRef.current = false;
+      }
+    },
+    [
+      isEn,
+      qualityPreset,
+      selectedCameraId,
+      selectedMicId,
+      facingMode,
+      deviceKind,
+      micMuted,
+      cameraOff,
+      refreshDevices,
+      replaceOutgoingAudioTrack,
+      replaceOutgoingVideoTrack,
+    ]
+  );
+
+  // Load authorized channels + start preview when modal opens
+  useEffect(() => {
+    if (!open) return;
+
+    setStage('setup');
+    setEndedSummary(null);
+    setActiveStream(null);
+    setChatMessages([]);
+    setViewerCount(0);
+    setPeakViewers(0);
+    setLikesCount(0);
+    setElapsedSeconds(0);
+    setFormError(null);
+    setMediaError(null);
+    setShowEndConfirm(false);
+    setEndingBusy(false);
+    if (recordedUrl) {
+      URL.revokeObjectURL(recordedUrl);
+      setRecordedUrl(null);
+    }
+
+    setLoadingChannels(true);
+    fetchLiveChannels()
+      .then((data) => {
+        setChannels(data.channels || []);
+        if (defaultCategoryId && data.channels.some((c) => c.id === defaultCategoryId)) {
+          setCategoryId(defaultCategoryId);
+        } else if (data.channels.length > 0) {
+          setCategoryId((prev) =>
+            prev && data.channels.some((c) => c.id === prev) ? prev : data.channels[0].id
+          );
+        }
+      })
+      .catch((err) => {
+        setFormError(err?.message || (isEn ? 'Failed to load channels.' : 'خطا در دریافت لیست کانال‌ها.'));
+      })
+      .finally(() => setLoadingChannels(false));
+
+    void startLocalPreview();
+
+    const handleDeviceChange = () => {
+      void refreshDevices();
+    };
+    navigator.mediaDevices?.addEventListener?.('devicechange', handleDeviceChange);
+
+    return () => {
+      navigator.mediaDevices?.removeEventListener?.('devicechange', handleDeviceChange);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  // Cleanup when modal closes or unmounts
+  useEffect(() => {
+    if (open) return;
+    stopRecordingAndPrepareDownload();
+    clearTimersAndWs();
+    closeAllPeerConnections();
+    stopAllTracks();
+    activeStreamIdRef.current = null;
+    broadcasterKeyRef.current = '';
+  }, [open, stopRecordingAndPrepareDownload, clearTimersAndWs, closeAllPeerConnections, stopAllTracks]);
+
+  // Auto-scroll chat
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [chatMessages.length]);
+
+  const sendPreviewSnapshot = useCallback(() => {
+    const video = previewVideoRef.current;
+    const ws = wsRef.current;
+    if (!video || !ws || ws.readyState !== WebSocket.OPEN || !activeStreamIdRef.current) return;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    try {
+      const targetW = 480;
+      const targetH = Math.max(180, Math.round((video.videoHeight / video.videoWidth) * targetW));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.62);
+      if (dataUrl.length < 240_000) {
+        ws.send(
+          JSON.stringify({
+            type: 'broadcaster:frame',
+            streamId: activeStreamIdRef.current,
+            dataUrl,
+          })
+        );
+      }
+    } catch {}
+  }, []);
+
+  const createOfferForViewer = useCallback(async (viewerId: string) => {
+    const stream = localStreamRef.current;
+    const ws = wsRef.current;
+    const streamId = activeStreamIdRef.current;
+    if (!stream || !ws || ws.readyState !== WebSocket.OPEN || !streamId) return;
+
+    const existing = peerConnectionsRef.current.get(viewerId);
+    if (existing) {
+      try {
+        existing.close();
+      } catch {}
+      peerConnectionsRef.current.delete(viewerId);
+    }
+
+    const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+    peerConnectionsRef.current.set(viewerId, pc);
+
+    for (const track of stream.getTracks()) {
+      pc.addTrack(track, stream);
+    }
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate && ws.readyState === WebSocket.OPEN) {
+        ws.send(
+          JSON.stringify({
+            type: 'webrtc:ice',
+            streamId,
+            targetViewerId: viewerId,
+            candidate: ev.candidate.toJSON(),
+          })
+        );
+      }
+    };
+
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        peerConnectionsRef.current.delete(viewerId);
+        try {
+          pc.close();
+        } catch {}
+      }
+    };
+
+    try {
+      const offer = await pc.createOffer({ offerToReceiveAudio: false, offerToReceiveVideo: false });
+      await pc.setLocalDescription(offer);
+      ws.send(
+        JSON.stringify({
+          type: 'webrtc:offer',
+          streamId,
+          targetViewerId: viewerId,
+          sdp: offer,
+        })
+      );
+    } catch {}
+  }, []);
+
+  const handleToggleMic = () => {
+    const next = !micMuted;
+    setMicMuted(next);
+    const stream = localStreamRef.current;
+    if (stream) {
+      for (const t of stream.getAudioTracks()) t.enabled = !next;
+    }
+  };
+
+  const handleToggleCamera = () => {
+    const next = !cameraOff;
+    setCameraOff(next);
+    const stream = localStreamRef.current;
+    if (stream) {
+      for (const t of stream.getVideoTracks()) t.enabled = !next;
+    }
+  };
+
+  const handleSwitchMobileCamera = async () => {
+    const nextFacing: 'user' | 'environment' = facingMode === 'user' ? 'environment' : 'user';
+    setFacingMode(nextFacing);
+    // Clear exact deviceId so facingMode picks the opposite lens cleanly on phones
+    setSelectedCameraId('');
+    await startLocalPreview({ cameraId: '', facing: nextFacing });
+  };
+
+  const handleCameraChange = async (newCamId: string) => {
+    setSelectedCameraId(newCamId);
+    await startLocalPreview({ cameraId: newCamId });
+  };
+
+  const handleMicChange = async (newMicId: string) => {
+    setSelectedMicId(newMicId);
+    await startLocalPreview({ micId: newMicId });
+  };
+
+  const handleQualityChange = async (preset: LiveQualityPreset) => {
+    setQualityPreset(preset);
+    if (stage === 'setup') {
+      await startLocalPreview({ preset });
+    }
+  };
+
+  const handleToggleScreenShare = async () => {
+    if (screenSharing) {
+      if (screenTrackRef.current) {
+        try {
+          screenTrackRef.current.stop();
+        } catch {}
+        screenTrackRef.current = null;
+      }
+      setScreenSharing(false);
+      await startLocalPreview();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setMediaError(
+        isEn
+          ? 'Screen sharing is not supported on this browser.'
+          : 'اشتراک صفحه نمایش در این مرورگر پشتیبانی نمی‌شود.'
+      );
+      return;
+    }
+
+    try {
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const dispTrack = displayStream.getVideoTracks()[0];
+      if (!dispTrack) return;
+
+      screenTrackRef.current = dispTrack;
+      setScreenSharing(true);
+
+      const audioTracks = localStreamRef.current?.getAudioTracks() || [];
+      const combined = new MediaStream([dispTrack, ...audioTracks]);
+      const oldVideoTracks = localStreamRef.current?.getVideoTracks() || [];
+      for (const t of oldVideoTracks) {
+        try {
+          t.stop();
+        } catch {}
+      }
+      localStreamRef.current = combined;
+      if (previewVideoRef.current) {
+        previewVideoRef.current.srcObject = combined;
+        previewVideoRef.current.play().catch(() => {});
+      }
+      if (activeStreamIdRef.current) {
+        await replaceOutgoingVideoTrack(dispTrack);
+      }
+
+      dispTrack.onended = () => {
+        screenTrackRef.current = null;
+        setScreenSharing(false);
+        void startLocalPreview();
+      };
+    } catch {}
+  };
+
+  const startOptionalRecording = (stream: MediaStream) => {
+    if (!recordLocally || typeof MediaRecorder === 'undefined') return;
+    const candidates = [
+      { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+      { mime: 'video/webm', ext: 'webm' },
+      { mime: 'video/mp4', ext: 'mp4' },
+    ];
+    let chosen: { mime: string; ext: string } | null = null;
+    for (const c of candidates) {
+      if (MediaRecorder.isTypeSupported?.(c.mime)) {
+        chosen = c;
+        break;
+      }
+    }
+    try {
+      recordedChunksRef.current = [];
+      const recorder = chosen
+        ? new MediaRecorder(stream, { mimeType: chosen.mime })
+        : new MediaRecorder(stream);
+      setRecordedExt(chosen?.ext || 'webm');
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = () => {
+        if (recordedChunksRef.current.length > 0) {
+          const blob = new Blob(recordedChunksRef.current, {
+            type: recorder.mimeType || 'video/webm',
+          });
+          setRecordedUrl(URL.createObjectURL(blob));
+        }
+      };
+      recorder.start(2000);
+      recorderRef.current = recorder;
+    } catch {}
+  };
+
+  const handleGoLive = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!title.trim()) {
+      setFormError(isEn ? 'Please enter a title for your live stream.' : 'لطفاً عنوان پخش زنده را وارد کنید.');
+      return;
+    }
+    if (!categoryId) {
+      setFormError(isEn ? 'Please select a channel.' : 'لطفاً کانال مورد نظر را انتخاب کنید.');
+      return;
+    }
+
+    let stream = localStreamRef.current;
+    if (!stream || stream.getTracks().length === 0) {
+      stream = await startLocalPreview();
+    }
+    if (!stream) {
+      setFormError(
+        isEn
+          ? 'Camera stream is required before going live.'
+          : 'برای شروع پخش زنده، دسترسی به دوربین الزامی است.'
+      );
+      return;
+    }
+
+    setStage('starting');
+    try {
+      const created = await createLiveStream({
+        title: title.trim(),
+        description: description.trim(),
+        categoryId,
+        visibility,
+        allowChat,
+        allowLikes,
+        qualityPreset,
+        deviceType: deviceKind,
+      });
+
+      activeStreamIdRef.current = created.stream.id;
+      broadcasterKeyRef.current = created.broadcasterKey;
+      iceServersRef.current = created.iceServers?.length
+        ? created.iceServers
+        : [{ urls: 'stun:stun.l.google.com:19302' }];
+      setActiveStream(created.stream);
+      setViewerCount(0);
+      setPeakViewers(0);
+      setLikesCount(0);
+      setElapsedSeconds(0);
+      setChatMessages([]);
+      setStage('live');
+
+      startOptionalRecording(stream);
+
+      const ws = new WebSocket(getLiveWsUrl());
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        setWsConnected(true);
+        ws.send(
+          JSON.stringify({
+            type: 'broadcaster:join',
+            streamId: created.stream.id,
+            broadcasterKey: created.broadcasterKey,
+            token: getAuthToken(),
+          })
+        );
+        // Send initial preview frame quickly once live
+        window.setTimeout(sendPreviewSnapshot, 800);
+      };
+
+      ws.onmessage = async (ev) => {
+        let msg: any;
+        try {
+          msg = JSON.parse(String(ev.data || '{}'));
+        } catch {
+          return;
+        }
+        if (msg.type === 'broadcaster:joined') {
+          if (Array.isArray(msg.viewerIds)) {
+            for (const vid of msg.viewerIds) {
+              void createOfferForViewer(String(vid));
+            }
+          }
+          if (Array.isArray(msg.chatMessages)) {
+            setChatMessages(msg.chatMessages);
+          }
+          return;
+        }
+        if (msg.type === 'viewer:joined' && msg.viewerId) {
+          void createOfferForViewer(String(msg.viewerId));
+          return;
+        }
+        if (msg.type === 'viewer:left' && msg.viewerId) {
+          const pc = peerConnectionsRef.current.get(String(msg.viewerId));
+          if (pc) {
+            try {
+              pc.close();
+            } catch {}
+            peerConnectionsRef.current.delete(String(msg.viewerId));
+          }
+          return;
+        }
+        if (msg.type === 'webrtc:answer' && msg.viewerId && msg.sdp) {
+          const pc = peerConnectionsRef.current.get(String(msg.viewerId));
+          if (pc) {
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            } catch {}
+          }
+          return;
+        }
+        if (msg.type === 'webrtc:ice' && msg.viewerId && msg.candidate) {
+          const pc = peerConnectionsRef.current.get(String(msg.viewerId));
+          if (pc) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+            } catch {}
+          }
+          return;
+        }
+        if (msg.type === 'live:stats') {
+          if (typeof msg.viewerCount === 'number') setViewerCount(msg.viewerCount);
+          if (typeof msg.peakViewers === 'number') setPeakViewers(msg.peakViewers);
+          if (typeof msg.likesCount === 'number') setLikesCount(msg.likesCount);
+          return;
+        }
+        if (msg.type === 'live:reaction' && typeof msg.likesCount === 'number') {
+          setLikesCount(msg.likesCount);
+          return;
+        }
+        if (msg.type === 'chat:message' && msg.message) {
+          setChatMessages((prev) =>
+            prev.some((m) => m.id === msg.message.id) ? prev : [...prev.slice(-199), msg.message]
+          );
+        }
+      };
+
+      ws.onclose = () => {
+        setWsConnected(false);
+      };
+
+      const startedMs = Date.now();
+      timerIntervalRef.current = window.setInterval(() => {
+        setElapsedSeconds(Math.floor((Date.now() - startedMs) / 1000));
+      }, 1000);
+
+      frameIntervalRef.current = window.setInterval(sendPreviewSnapshot, 5000);
+      onStreamStarted?.(created.stream);
+    } catch (err: any) {
+      setStage('setup');
+      setFormError(err?.message || (isEn ? 'Failed to start live stream.' : 'خطا در شروع پخش زنده.'));
+    }
+  };
+
+  const handleEndLive = async () => {
+    const streamId = activeStreamIdRef.current;
+    setEndingBusy(true);
+    setShowEndConfirm(false);
+    stopRecordingAndPrepareDownload();
+    clearTimersAndWs();
+    closeAllPeerConnections();
+    stopAllTracks();
+
+    let summary = activeStream;
+    if (streamId) {
+      try {
+        const res = await endLiveStreamApi(streamId);
+        summary = res.stream;
+      } catch {}
+    }
+
+    activeStreamIdRef.current = null;
+    broadcasterKeyRef.current = '';
+    setEndedSummary(summary || activeStream);
+    setStage('ended');
+    setEndingBusy(false);
+    if (summary) onStreamEnded?.(summary);
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = chatInput.trim();
+    const ws = wsRef.current;
+    if (!text || !ws || ws.readyState !== WebSocket.OPEN || !activeStreamIdRef.current) return;
+    ws.send(
+      JSON.stringify({
+        type: 'chat:send',
+        streamId: activeStreamIdRef.current,
+        text,
+      })
+    );
+    setChatInput('');
+  };
+
+  const handleCopyShare = async () => {
+    if (!activeStream) return;
+    const url = buildLiveShareUrl(activeStream.id);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {}
+  };
+
+  const handleCloseAttempt = () => {
+    if (stage === 'live') {
+      setShowEndConfirm(true);
+      return;
+    }
+    onClose();
+  };
+
+  if (!open) return null;
+
+  const panelBg = isLightMode
+    ? 'bg-white border-slate-200 text-slate-900'
+    : 'bg-[#0f131b] border-white/10 text-slate-100';
+  const cardBg = isLightMode ? 'bg-slate-50 border-slate-200' : 'bg-white/[0.04] border-white/10';
+  const inputCls = isLightMode
+    ? 'bg-white border-slate-300 text-slate-900 focus:border-rose-500'
+    : 'bg-slate-950/70 border-white/15 text-white focus:border-rose-500';
+  const mutedText = isLightMode ? 'text-slate-500' : 'text-zinc-400';
+
+  return (
+    <div
+      dir={isRtl ? 'rtl' : 'ltr'}
+      className="fixed inset-0 z-[10600] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+    >
+      <div
+        className={`w-full max-w-5xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[95vh] ${panelBg}`}
+      >
+        {/* Header */}
+        <div
+          className={`px-4 sm:px-5 py-3 border-b flex items-center justify-between gap-3 shrink-0 ${
+            isLightMode ? 'border-slate-200 bg-slate-50/80' : 'border-white/10 bg-black/30'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 ${
+                stage === 'live' ? 'bg-rose-600 animate-pulse' : 'bg-rose-600'
+              }`}
+            >
+              <Radio className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm sm:text-base font-bold truncate">
+                  {stage === 'live'
+                    ? isEn
+                      ? 'Live Broadcast Studio'
+                      : 'استودیو پخش زنده'
+                    : stage === 'ended'
+                    ? isEn
+                      ? 'Broadcast Ended'
+                      : 'پخش زنده پایان یافت'
+                    : isEn
+                    ? 'Go Live to Channel'
+                    : 'شروع پخش زنده در کانال'}
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                    isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-zinc-200'
+                  }`}
+                >
+                  {deviceKind === 'mobile' ? (
+                    <Smartphone className="w-3 h-3" />
+                  ) : (
+                    <Laptop className="w-3 h-3" />
+                  )}
+                  <span>
+                    {deviceKind === 'mobile'
+                      ? isEn
+                        ? 'Mobile Camera'
+                        : 'گوشی موبایل'
+                      : isEn
+                      ? 'Laptop / Desktop'
+                      : 'لپ‌تاپ / دسکتاپ'}
+                  </span>
+                </span>
+              </div>
+              {stage === 'live' && activeStream && (
+                <p className={`text-[11px] truncate ${mutedText}`}>
+                  {activeStream.title} · {activeStream.categoryName}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {stage === 'live' && (
+              <>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 text-white text-xs font-bold tabular-nums">
+                  <Circle className="w-2 h-2 fill-current animate-ping" />
+                  <span>LIVE</span>
+                  <span>{formatLiveDuration(elapsedSeconds)}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyShare}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${cardBg}`}
+                  title={isEn ? 'Copy live link' : 'کپی لینک پخش زنده'}
+                >
+                  {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{copiedLink ? (isEn ? 'Copied' : 'کپی شد') : isEn ? 'Share' : 'لینک لایو'}</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleCloseAttempt}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer ${
+                isLightMode ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-zinc-300'
+              }`}
+              aria-label={isEn ? 'Close' : 'بستن'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+          {stage === 'ended' ? (
+            <div className="max-w-lg mx-auto py-6 text-center space-y-5">
+              <div className="w-16 h-16 rounded-2xl bg-rose-600/15 text-rose-500 flex items-center justify-center mx-auto">
+                <Check className="w-8 h-8" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-lg font-bold">
+                  {isEn ? 'Your live broadcast has ended' : 'پخش زنده شما با موفقیت پایان یافت'}
+                </h3>
+                {endedSummary && (
+                  <p className={`text-sm ${mutedText}`}>
+                    {endedSummary.title} — {endedSummary.categoryName}
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className={`p-3 rounded-xl border ${cardBg}`}>
+                  <Clock className="w-4 h-4 mx-auto mb-1 text-blue-500" />
+                  <div className="text-base font-bold tabular-nums">
+                    {formatLiveDuration(endedSummary?.durationSeconds ?? elapsedSeconds)}
+                  </div>
+                  <div className={`text-[11px] ${mutedText}`}>{isEn ? 'Duration' : 'مدت پخش'}</div>
+                </div>
+                <div className={`p-3 rounded-xl border ${cardBg}`}>
+                  <Eye className="w-4 h-4 mx-auto mb-1 text-emerald-500" />
+                  <div className="text-base font-bold tabular-nums">
+                    {endedSummary?.peakViewers ?? peakViewers}
+                  </div>
+                  <div className={`text-[11px] ${mutedText}`}>{isEn ? 'Peak viewers' : 'اوج بیننده'}</div>
+                </div>
+                <div className={`p-3 rounded-xl border ${cardBg}`}>
+                  <Heart className="w-4 h-4 mx-auto mb-1 text-rose-500" />
+                  <div className="text-base font-bold tabular-nums">
+                    {endedSummary?.likesCount ?? likesCount}
+                  </div>
+                  <div className={`text-[11px] ${mutedText}`}>{isEn ? 'Likes' : 'لایک‌ها'}</div>
+                </div>
+              </div>
+
+              {recordedUrl && (
+                <a
+                  href={recordedUrl}
+                  download={`live-${endedSummary?.id || Date.now()}.${recordedExt}`}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>{isEn ? 'Download Recorded Replay' : 'دانلود فایل ضبط‌شده لایو'}</span>
+                </a>
+              )}
+
+              <div className="flex items-center justify-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className={`px-5 py-2 rounded-xl border text-sm font-semibold cursor-pointer ${cardBg}`}
+                >
+                  {isEn ? 'Done' : 'بستن'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+              {/* Camera Preview + Live Controls */}
+              <div className={stage === 'live' ? 'lg:col-span-8 space-y-3' : 'lg:col-span-7 space-y-3'}>
+                <div className="relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10">
+                  <video
+                    ref={previewVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    className={`w-full h-full object-cover ${cameraOff ? 'opacity-0' : 'opacity-100'} ${
+                      deviceKind === 'mobile' && facingMode === 'user' && !screenSharing ? 'scale-x-[-1]' : ''
+                    }`}
+                  />
+
+                  {!previewReady && !mediaError && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-white/80 gap-2 bg-zinc-950">
+                      <Loader2 className="w-7 h-7 animate-spin text-rose-500" />
+                      <span className="text-xs">
+                        {isEn ? 'Connecting to camera...' : 'در حال اتصال به دوربین...'}
+                      </span>
+                    </div>
+                  )}
+
+                  {cameraOff && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-white/80 gap-2 bg-zinc-950">
+                      <VideoOff className="w-10 h-10 text-zinc-500" />
+                      <span className="text-xs">{isEn ? 'Camera is off' : 'دوربین خاموش است'}</span>
+                    </div>
+                  )}
+
+                  {mediaError && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-5 gap-3 bg-zinc-950/95 text-white">
+                      <AlertTriangle className="w-9 h-9 text-amber-400" />
+                      <p className="text-xs sm:text-sm max-w-md leading-relaxed">{mediaError}</p>
+                      <button
+                        type="button"
+                        onClick={() => void startLocalPreview()}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Retry Camera' : 'تلاش مجدد'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Live Overlay Stats */}
+                  {stage === 'live' && (
+                    <div className="absolute top-3 start-3 end-3 flex items-center justify-between gap-2 pointer-events-none">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold shadow">
+                          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                          <span>{isEn ? 'LIVE' : 'زنده'}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/65 text-white text-xs font-semibold backdrop-blur-sm tabular-nums">
+                          <Users className="w-3.5 h-3.5" />
+                          <span>{viewerCount}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-black/65 text-white text-xs font-semibold backdrop-blur-sm tabular-nums">
+                          <Heart className="w-3.5 h-3.5 text-rose-400" />
+                          <span>{likesCount}</span>
+                        </span>
+                      </div>
+                      <span
+                        className={`px-2 py-1 rounded-lg text-[10px] font-semibold backdrop-blur-sm ${
+                          wsConnected ? 'bg-emerald-600/80 text-white' : 'bg-amber-600/85 text-white'
+                        }`}
+                      >
+                        {wsConnected
+                          ? isEn
+                            ? 'On Air'
+                            : 'متصل و در حال پخش'
+                          : isEn
+                          ? 'Reconnecting...'
+                          : 'در حال اتصال...'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Camera / Mic Control Strip */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleMic}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                        micMuted
+                          ? 'bg-rose-600 border-rose-600 text-white'
+                          : cardBg
+                      }`}
+                    >
+                      {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                      <span>{micMuted ? (isEn ? 'Muted' : 'بی‌صدا') : isEn ? 'Mic' : 'میکروفون'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleCamera}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                        cameraOff
+                          ? 'bg-rose-600 border-rose-600 text-white'
+                          : cardBg
+                      }`}
+                    >
+                      {cameraOff ? <VideoOff className="w-4 h-4" /> : <VideoIcon className="w-4 h-4" />}
+                      <span>{cameraOff ? (isEn ? 'Cam Off' : 'دوربین خاموش') : isEn ? 'Camera' : 'دوربین'}</span>
+                    </button>
+
+                    {/* Mobile One-Tap Switch Camera (Front / Rear) */}
+                    {deviceKind === 'mobile' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSwitchMobileCamera()}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${cardBg}`}
+                      >
+                        <SwitchCamera className="w-4 h-4 text-rose-500" />
+                        <span>
+                          {facingMode === 'user'
+                            ? isEn
+                              ? 'Rear Cam'
+                              : 'دوربین عقب'
+                            : isEn
+                            ? 'Front Cam'
+                            : 'دوربین جلو'}
+                        </span>
+                      </button>
+                    )}
+
+                    {/* Desktop Screen Share Toggle */}
+                    {deviceKind === 'desktop' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleScreenShare()}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                          screenSharing
+                            ? 'bg-blue-600 border-blue-600 text-white'
+                            : cardBg
+                        }`}
+                      >
+                        <MonitorUp className="w-4 h-4" />
+                        <span>
+                          {screenSharing
+                            ? isEn
+                              ? 'Stop Share'
+                              : 'توقف اشتراک'
+                            : isEn
+                            ? 'Share Screen'
+                            : 'اشتراک صفحه'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {stage === 'live' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEndConfirm(true)}
+                      disabled={endingBusy}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {endingBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-3.5 h-3.5 fill-current" />}
+                      <span>{isEn ? 'End Live' : 'پایان پخش زنده'}</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Device Selector Card (Laptop / External USB Camera & Mic + Mobile multi-lens) */}
+                <div className={`p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-2 gap-3 ${cardBg}`}>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between">
+                      <label className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${mutedText}`}>
+                        <Camera className="w-3.5 h-3.5 text-rose-500" />
+                        <span>
+                          {isEn
+                            ? `Camera (${cameras.length})`
+                            : `انتخاب دوربین (${cameras.length} شناسایی شد)`}
+                        </span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void refreshDevices()}
+                        className={`text-[10px] inline-flex items-center gap-1 cursor-pointer ${mutedText} hover:text-rose-500`}
+                        title={isEn ? 'Refresh devices' : 'بروزرسانی لیست دوربین‌ها'}
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <select
+                      value={selectedCameraId}
+                      onChange={(e) => void handleCameraChange(e.target.value)}
+                      className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                    >
+                      {cameras.length === 0 ? (
+                        <option value="">
+                          {isEn ? 'Default camera' : 'دوربین پیش‌فرض دستگاه'}
+                        </option>
+                      ) : (
+                        cameras.map((cam) => (
+                          <option key={cam.deviceId} value={cam.deviceId}>
+                            {cam.label}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${mutedText}`}>
+                      <Mic className="w-3.5 h-3.5 text-blue-500" />
+                      <span>
+                        {isEn
+                          ? `Microphone (${microphones.length})`
+                          : `انتخاب میکروفون (${microphones.length} شناسایی شد)`}
+                      </span>
+                    </label>
+                    <select
+                      value={selectedMicId}
+                      onChange={(e) => void handleMicChange(e.target.value)}
+                      className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                    >
+                      {microphones.length === 0 ? (
+                        <option value="">
+                          {isEn ? 'Default microphone' : 'میکروفون پیش‌فرض دستگاه'}
+                        </option>
+                      ) : (
+                        microphones.map((mic) => (
+                          <option key={mic.deviceId} value={mic.deviceId}>
+                            {mic.label}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Right Column: Setup Form OR Live Chat */}
+              {stage === 'live' ? (
+                <div className={`lg:col-span-4 rounded-2xl border flex flex-col h-[380px] lg:h-[460px] overflow-hidden ${cardBg}`}>
+                  <div
+                    className={`px-3.5 py-2.5 border-b flex items-center justify-between text-xs font-bold ${
+                      isLightMode ? 'border-slate-200' : 'border-white/10'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <MessageSquare className="w-4 h-4 text-rose-500" />
+                      <span>{isEn ? 'Live Chat' : 'چت زنده بینندگان'}</span>
+                    </span>
+                    <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                    {chatMessages.length === 0 ? (
+                      <div className={`text-center text-xs py-10 ${mutedText}`}>
+                        {isEn ? 'Waiting for viewer messages...' : 'هنوز پیامی ارسال نشده است.'}
+                      </div>
+                    ) : (
+                      chatMessages.map((msg) => (
+                        <div key={msg.id} className="text-xs leading-relaxed">
+                          <span
+                            className={`font-bold me-1.5 ${
+                              msg.isHost
+                                ? 'text-rose-500'
+                                : isLightMode
+                                ? 'text-slate-800'
+                                : 'text-zinc-200'
+                            }`}
+                          >
+                            {msg.senderName}
+                            {msg.isHost && (
+                              <span className="ms-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold">
+                                {isEn ? 'HOST' : 'میزبان'}
+                              </span>
+                            )}
+                          </span>
+                          <span className={isLightMode ? 'text-slate-700' : 'text-zinc-300'}>
+                            {msg.text}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                    <div ref={chatEndRef} />
+                  </div>
+                  {allowChat && (
+                    <form
+                      onSubmit={handleSendChat}
+                      className={`p-2.5 border-t flex items-center gap-2 ${
+                        isLightMode ? 'border-slate-200' : 'border-white/10'
+                      }`}
+                    >
+                      <input
+                        type="text"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        placeholder={isEn ? 'Reply as host...' : 'پاسخ به‌عنوان میزبان...'}
+                        maxLength={500}
+                        className={`flex-1 h-9 px-3 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                      />
+                      <button
+                        type="submit"
+                        disabled={!chatInput.trim()}
+                        className="h-9 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40 cursor-pointer"
+                        aria-label={isEn ? 'Send' : 'ارسال'}
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={handleGoLive} className="lg:col-span-5 space-y-3">
+                  {formError && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs">
+                      {formError}
+                    </div>
+                  )}
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">
+                      {isEn ? 'Channel *' : 'کانال مقصد *'}
+                    </label>
+                    {loadingChannels ? (
+                      <div className={`h-9 px-3 rounded-lg border flex items-center gap-2 text-xs ${cardBg}`}>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>{isEn ? 'Loading channels...' : 'در حال دریافت کانال‌ها...'}</span>
+                      </div>
+                    ) : channels.length === 0 ? (
+                      <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-500 text-xs">
+                        {isEn
+                          ? 'No channels are assigned to your account for live broadcasting.'
+                          : 'هیچ کانال مجازی برای شروع پخش زنده به حساب شما تخصیص داده نشده است.'}
+                      </div>
+                    ) : (
+                      <select
+                        value={categoryId}
+                        onChange={(e) => setCategoryId(e.target.value)}
+                        required
+                        className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                      >
+                        {channels.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">
+                      {isEn ? 'Live Title *' : 'عنوان پخش زنده *'}
+                    </label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      required
+                      maxLength={140}
+                      placeholder={
+                        isEn ? 'e.g. Weekly Team Briefing' : 'مثلاً: جلسه زنده آموزشی یا گزارش هفتگی'
+                      }
+                      className={`w-full h-9 px-3 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold">
+                      {isEn ? 'Description' : 'توضیحات (اختیاری)'}
+                    </label>
+                    <textarea
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                      rows={2}
+                      maxLength={1000}
+                      placeholder={isEn ? 'Short topic summary...' : 'توضیح کوتاه درباره موضوع این پخش...'}
+                      className={`w-full p-2.5 rounded-lg border text-xs focus:outline-none resize-none ${inputCls}`}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold">
+                        {isEn ? 'Visibility' : 'سطح دسترسی'}
+                      </label>
+                      <select
+                        value={visibility}
+                        onChange={(e) => setVisibility(e.target.value as LiveStreamVisibility)}
+                        className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                      >
+                        <option value="public">{isEn ? 'Public' : 'عمومی (همه)'}</option>
+                        <option value="internal">{isEn ? 'Internal (Signed-in)' : 'داخلی (کاربران واردشده)'}</option>
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-semibold">
+                        {isEn ? 'Quality' : 'کیفیت تصویر'}
+                      </label>
+                      <select
+                        value={qualityPreset}
+                        onChange={(e) => void handleQualityChange(e.target.value as LiveQualityPreset)}
+                        className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                      >
+                        <option value="720p">720p HD</option>
+                        <option value="480p">480p SD</option>
+                        <option value="360p">{isEn ? '360p (Low Data)' : '360p (کم‌مصرف)'}</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className={`p-2.5 rounded-xl border space-y-2 text-xs ${cardBg}`}>
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span>{isEn ? 'Allow live chat' : 'فعال بودن چت زنده'}</span>
+                      <input
+                        type="checkbox"
+                        checked={allowChat}
+                        onChange={(e) => setAllowChat(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span>{isEn ? 'Allow live likes' : 'فعال بودن لایک زنده'}</span>
+                      <input
+                        type="checkbox"
+                        checked={allowLikes}
+                        onChange={(e) => setAllowLikes(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <span>{isEn ? 'Record replay locally' : 'ضبط نسخه بازپخش روی دستگاه'}</span>
+                      <input
+                        type="checkbox"
+                        checked={recordLocally}
+                        onChange={(e) => setRecordLocally(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={stage === 'starting' || channels.length === 0}
+                    className="w-full h-11 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg shadow-rose-600/25 transition cursor-pointer disabled:opacity-50"
+                  >
+                    {stage === 'starting' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>{isEn ? 'Starting Live...' : 'در حال شروع پخش زنده...'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Radio className="w-4 h-4" />
+                        <span>{isEn ? 'Start Live Broadcast' : 'شروع پخش زنده'}</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* End Live Confirmation */}
+      {showEndConfirm && (
+        <div className="fixed inset-0 z-[10700] bg-black/70 flex items-center justify-center p-4">
+          <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${panelBg}`}>
+            <h3 className="text-base font-bold">
+              {isEn ? 'End live broadcast?' : 'آیا از پایان دادن پخش زنده مطمئن هستید؟'}
+            </h3>
+            <p className={`text-xs leading-relaxed ${mutedText}`}>
+              {isEn
+                ? 'All watching viewers will be disconnected from this live session.'
+                : 'با تأیید، پخش زنده برای تمام بینندگان در حال تماشا متوقف می‌شود.'}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowEndConfirm(false)}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${cardBg}`}
+              >
+                {isEn ? 'Keep Live' : 'ادامه پخش'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleEndLive()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+              >
+                {isEn ? 'End Now' : 'پایان پخش'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
