@@ -9,6 +9,7 @@ coverage/
 data/video_gallery/
 data/live_streams.json
 data/live_streams.json.tmp
+data/live_recordings/
 backend/video_gallery_store.json
 backend/database_store.json
 backend/server_backups/

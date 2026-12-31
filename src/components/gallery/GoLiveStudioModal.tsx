@@ -34,6 +34,7 @@ import {
   DEFAULT_LIVE_REACTIONS,
   detectDeviceKind,
   endLiveStreamApi,
+  finalizeLiveRecordingApi,
   fetchLiveChannels,
   formatLiveDuration,
   getLiveWsUrl,
@@ -50,6 +51,7 @@ import {
   WS_BIN_FRAME_JPEG,
   WS_BIN_MSE_CHUNK,
   WS_BIN_MSE_INIT,
+  WS_BIN_RECORD_CHUNK,
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
 import { FloatingReactionItem, FloatingReactionsOverlay, ReactionPicker } from './LiveReactions';
@@ -140,6 +142,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const broadcasterKeyRef = useRef<string>('');
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const serverRecorderRef = useRef<MediaRecorder | null>(null);
+  const serverRecordStoppedPromiseRef = useRef<Promise<void> | null>(null);
   const relayDemandRef = useRef(false);
   const relayRecorderRef = useRef<MediaRecorder | null>(null);
   const relayFrameIntervalRef = useRef<number | null>(null);
@@ -310,9 +314,95 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     pendingIceRef.current.clear();
   }, []);
 
+  const stopServerRecording = useCallback(async (): Promise<void> => {
+    const rec = serverRecorderRef.current;
+    serverRecorderRef.current = null;
+    if (!rec) return;
+    const waitPromise = serverRecordStoppedPromiseRef.current;
+    serverRecordStoppedPromiseRef.current = null;
+    if (rec.state !== 'inactive') {
+      try {
+        rec.requestData?.();
+      } catch {}
+      try {
+        rec.stop();
+      } catch {}
+      if (waitPromise) {
+        await Promise.race([
+          waitPromise,
+          new Promise<void>((resolve) => window.setTimeout(resolve, 650)),
+        ]);
+      } else {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 250));
+      }
+    }
+  }, []);
+
+  const startServerRecording = useCallback(
+    (stream: MediaStream, ws: WebSocket, streamId: string) => {
+      if (serverRecorderRef.current && serverRecorderRef.current.state !== 'inactive') return;
+      if (typeof MediaRecorder === 'undefined') return;
+      const mimeCandidates = [
+        { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+        { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+        { mime: 'video/webm', ext: 'webm' },
+        { mime: 'video/mp4', ext: 'mp4' },
+      ];
+      let chosen: { mime: string; ext: string } | null = null;
+      for (const c of mimeCandidates) {
+        if (MediaRecorder.isTypeSupported?.(c.mime)) {
+          chosen = c;
+          break;
+        }
+      }
+      if (!chosen) return;
+
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: 'broadcaster:recording_meta',
+              streamId,
+              mime: chosen.mime,
+              ext: chosen.ext,
+            })
+          );
+        }
+        const rec = new MediaRecorder(stream, {
+          mimeType: chosen.mime,
+          videoBitsPerSecond: qualityPreset === '360p' ? 420_000 : qualityPreset === '480p' ? 750_000 : 1_100_000,
+          audioBitsPerSecond: 64_000,
+        });
+        let resolveStopped: (() => void) | null = null;
+        serverRecordStoppedPromiseRef.current = new Promise<void>((resolve) => {
+          resolveStopped = resolve;
+        });
+        rec.ondataavailable = (ev) => {
+          if (!ev.data || ev.data.size === 0) return;
+          const activeWs = wsRef.current;
+          if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+          void sendBinaryWithPrefix(activeWs, WS_BIN_RECORD_CHUNK, ev.data, 1_800_000);
+        };
+        rec.onstop = () => {
+          resolveStopped?.();
+        };
+        rec.start(2000);
+        serverRecorderRef.current = rec;
+      } catch {}
+    },
+    [qualityPreset, sendBinaryWithPrefix]
+  );
+
   const clearTimersAndWs = useCallback(() => {
     relayDemandRef.current = false;
     stopRelayStreaming();
+    const sRec = serverRecorderRef.current;
+    serverRecorderRef.current = null;
+    if (sRec && sRec.state !== 'inactive') {
+      try {
+        sRec.stop();
+      } catch {}
+    }
     if (frameIntervalRef.current !== null) {
       window.clearInterval(frameIntervalRef.current);
       frameIntervalRef.current = null;
@@ -524,6 +614,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     setMediaError(null);
     setShowEndConfirm(false);
     setEndingBusy(false);
+    setShowReactionSettings(false);
+    setFloatingReactions([]);
     if (recordedUrl) {
       URL.revokeObjectURL(recordedUrl);
       setRecordedUrl(null);
@@ -892,6 +984,10 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
             relayDemandRef.current = true;
             startRelayStreaming();
           }
+          // Always record live broadcast to the server even when 0 viewers are connected
+          if (localStreamRef.current && wsRef.current === ws) {
+            startServerRecording(localStreamRef.current, ws, created.stream.id);
+          }
           return;
         }
         if (msg.type === 'relay:demand') {
@@ -1012,12 +1108,17 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     setEndingBusy(true);
     setShowEndConfirm(false);
     stopRecordingAndPrepareDownload();
+    // Flush final server recording chunks while WS is still open
+    await stopServerRecording();
     clearTimersAndWs();
     closeAllPeerConnections();
     stopAllTracks();
 
     let summary = activeStream;
     if (streamId) {
+      try {
+        await finalizeLiveRecordingApi(streamId);
+      } catch {}
       try {
         const res = await endLiveStreamApi(streamId);
         summary = res.stream;

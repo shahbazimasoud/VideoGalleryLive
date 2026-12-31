@@ -22,6 +22,7 @@ import {
   X,
   EyeOff,
   Smile,
+  Film,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
@@ -38,7 +39,7 @@ import {
   LiveStreamVisibility,
   updateLiveStreamApi,
 } from '../../services/liveApi';
-import { formatPersianDate } from '../../services/galleryApi';
+import { formatFileSize, formatPersianDate } from '../../services/galleryApi';
 import { ActionMenuPortal, ActionMenuItem } from '../common/ActionMenuPortal';
 import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmModal';
 import { LiveStreamViewerModal } from './LiveStreamViewerModal';
@@ -644,6 +645,15 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-semibold text-[10px]">
                                   <EyeOff className="w-3 h-3" />
                                   <span>{isEn ? 'Hidden on Home' : 'مخفی از صفحه اصلی'}</span>
+                                </span>
+                              )}
+                              {stream.hasRecording && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold text-[10px] tabular-nums">
+                                  <Film className="w-3 h-3" />
+                                  <span>
+                                    {isEn ? 'Recorded' : 'ضبط‌شده'}
+                                    {stream.recordingSizeBytes ? ` · ${formatFileSize(stream.recordingSizeBytes)}` : ''}
+                                  </span>
                                 </span>
                               )}
                             </div>

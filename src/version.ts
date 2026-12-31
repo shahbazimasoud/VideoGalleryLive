@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.3';
+export const APP_VERSION = '1.34.4';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.4',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'ذخیره خودکار ویدیوی پخش زنده روی سرور، بازپخش کامل، بهبود تمام‌صفحه و شفاف‌سازی فرم کامنت همراه با نمایش IP کاربر',
+    title_en: 'Server-Side Live Broadcast Recording & Replay, Improved Fullscreen Toggle & Clear Labeled Chat Form with Viewer IP Box',
+    changes: [
+      'ضبط و ذخیره‌سازی خودکار ویدیوی هر پخش زنده روی سرور (حتی بدون حضور بیننده) و افزودن بازپخش کامل ویدیویی با پشتیبانی از جلو/عقب بردن (HTTP Range) و دکمه دانلود برای پخش‌های پایان‌یافته در صفحه اصلی و پنل مدیریت',
+      'افزودن برچسب (Label) و راهنمای واضح برای کادر «نام شما» و «متن پیام» در چت زنده همراه با نمایش کادر فقط‌خواندنی آدرس IP سیستم خود کاربر کنار فیلد نام',
+      'اصلاح کامل ورود و خروج از حالت تمام‌صفحه (Fullscreen) برای پخش زنده و ویدیوی ضبط‌شده با پشتیبانی مرورگرهای مختلف (از جمله Safari و iframe) و دکمه برجسته «خروج از تمام‌صفحه»',
+      'نمایش نشان «ویدیو ضبط‌شده» روی کارت‌های پایان‌یافته در صفحه اصلی و نمایش حجم فایل ضبط‌شده در پنل مدیریت پخش‌های زنده',
+    ],
+    changes_en: [
+      'Automatically recorded every live broadcast onto the server (independently of active viewers) with HTTP Range-seekable replay playback and download controls for ended streams on the homepage and management panel',
+      'Added explicit labels and placeholders for Name and Message inputs in the viewer live chat form alongside a read-only box showing the viewer’s own detected IP address',
+      'Fixed entering and exiting fullscreen reliably across live streams and recorded replays with webkit/pseudo-fullscreen fallback (free from modal backdrop-blur containment) and a clear Exit Fullscreen button',
+      'Added Recorded Replay badges on ended homepage cards and recording size badges inside Live Management rows',
+    ],
+  },
   {
     version: '1.34.3',
     releaseDate: '2026-12-31',

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Radio,
@@ -17,8 +18,12 @@ import {
   WifiOff,
   Clock,
   Eye,
+  Download,
+  User,
+  Globe,
 } from 'lucide-react';
 import {
+  buildLiveReplayUrl,
   buildLiveShareUrl,
   DEFAULT_LIVE_REACTIONS,
   fetchLiveStreamDetail,
@@ -120,9 +125,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(initialStream?.durationSeconds || 0);
+  const [viewerIp, setViewerIp] = useState('');
 
   const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const mseVideoRef = useRef<HTMLVideoElement | null>(null);
+  const replayVideoRef = useRef<HTMLVideoElement | null>(null);
   const frameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -609,6 +616,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           if (Array.isArray(msg.chatMessages)) {
             setChatMessages(msg.chatMessages);
           }
+          if (typeof msg.viewerIp === 'string' && msg.viewerIp.trim()) {
+            setViewerIp(msg.viewerIp.trim());
+          }
           return;
         }
         if (msg.type === 'broadcaster:ready') {
@@ -765,6 +775,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         setBroadcasterOnline(detail.stream.broadcasterOnline);
         setChatMessages(detail.chatMessages || []);
         setElapsedSeconds(detail.stream.durationSeconds || 0);
+        if (typeof detail.viewerIp === 'string' && detail.viewerIp.trim()) {
+          setViewerIp(detail.viewerIp.trim());
+        }
         if (detail.stream.previewImageDataUrl) {
           void drawFrameToCanvas(detail.stream.previewImageDataUrl);
         }
@@ -850,8 +863,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   };
 
   useEffect(() => {
+    const getFsElement = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      return doc.fullscreenElement || doc.webkitFullscreenElement || null;
+    };
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(getFsElement());
+      setIsFullscreen(active);
+      if (!active) {
+        setPseudoFullscreen(false);
+      }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && pseudoFullscreen) {
@@ -859,29 +880,66 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       }
     };
     document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange as EventListener);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange as EventListener);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [pseudoFullscreen]);
 
+  useEffect(() => {
+    if (!pseudoFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [pseudoFullscreen]);
+
   const handleFullscreen = () => {
-    const el = playerContainerRef.current;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const activeFsEl = doc.fullscreenElement || doc.webkitFullscreenElement || null;
+
+    if (activeFsEl || pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      if (activeFsEl) {
+        try {
+          if (typeof doc.exitFullscreen === 'function') {
+            doc.exitFullscreen().catch(() => {});
+          } else if (typeof doc.webkitExitFullscreen === 'function') {
+            doc.webkitExitFullscreen();
+          }
+        } catch {}
+      }
+      return;
+    }
+
+    const el = playerContainerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
     if (!el) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-      setPseudoFullscreen(false);
-      return;
-    }
-    if (pseudoFullscreen) {
-      setPseudoFullscreen(false);
-      return;
-    }
+
     if (typeof el.requestFullscreen === 'function') {
       el.requestFullscreen().catch(() => {
+        if (typeof el.webkitRequestFullscreen === 'function') {
+          try {
+            el.webkitRequestFullscreen();
+            return;
+          } catch {}
+        }
         setPseudoFullscreen(true);
       });
+    } else if (typeof el.webkitRequestFullscreen === 'function') {
+      try {
+        el.webkitRequestFullscreen();
+      } catch {
+        setPseudoFullscreen(true);
+      }
     } else {
       setPseudoFullscreen(true);
     }
@@ -952,19 +1010,31 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
   const wrapperCls = fullPage
     ? `min-h-screen w-full flex flex-col ${isLightMode ? 'bg-slate-50 text-slate-900' : 'bg-[#060911] text-slate-100'}`
-    : 'fixed inset-0 z-[10550] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
+    : 'fixed inset-0 z-[10550] flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
 
   const shellCls = fullPage
     ? 'w-full max-w-7xl mx-auto flex-1 flex flex-col p-3 sm:p-5 gap-4'
-    : `w-full max-w-6xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[95vh] ${panelBg}`;
+    : `relative z-10 w-full max-w-6xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[95vh] ${panelBg}`;
+
+  const isEndedWithReplay = stream?.status === 'ended' && Boolean(stream.hasRecording);
+  const replayUrl = isEndedWithReplay && stream ? buildLiveReplayUrl(stream.id) : '';
+  const replayDownloadUrl = isEndedWithReplay && stream ? buildLiveReplayUrl(stream.id, true) : '';
+  const inAnyFullscreen = isFullscreen || pseudoFullscreen;
 
   const isShowingLiveFeed =
     stream?.status === 'live' &&
     broadcasterOnline &&
     (transport === 'webrtc' || transport === 'mse' || (transport === 'frames' && hasLiveFrame));
 
-  return (
+  const modalContent = (
     <div dir={isRtl ? 'rtl' : 'ltr'} className={wrapperCls}>
+      {!fullPage && !pseudoFullscreen && (
+        <div
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-0"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+      )}
       <div className={shellCls}>
         {/* Top Bar */}
         <div
@@ -1076,14 +1146,27 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
                       transport === 'frames' && hasLiveFrame && stream.status === 'live' && broadcasterOnline
                         ? 'opacity-100 z-[2]'
-                        : !isShowingLiveFeed && hasLiveFrame
+                        : !isShowingLiveFeed && !isEndedWithReplay && hasLiveFrame
                         ? 'opacity-35 blur-[2px] z-[1]'
                         : 'opacity-0 pointer-events-none z-[0]'
                     }`}
                   />
 
-                  {/* Status overlay when ended, offline, or still negotiating */}
-                  {!isShowingLiveFeed && (
+                  {/* Layer 4: Recorded Replay Video Player (for ended streams stored on server) */}
+                  {isEndedWithReplay && (
+                    <video
+                      ref={replayVideoRef}
+                      src={replayUrl}
+                      poster={stream.previewImageDataUrl || undefined}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="relative z-[5] w-full h-full object-contain bg-black"
+                    />
+                  )}
+
+                  {/* Status overlay when ended (without recording), offline, or still negotiating */}
+                  {!isShowingLiveFeed && !isEndedWithReplay && (
                     <div className={`absolute inset-0 z-[4] flex flex-col items-center justify-center text-white ${hasLiveFrame ? 'bg-black/55' : 'bg-zinc-950'}`}>
                       <div className="relative z-10 flex flex-col items-center gap-3 p-5 text-center">
                         {stream.status === 'ended' ? (
@@ -1092,6 +1175,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                             <div className="text-sm font-bold">
                               {isEn ? 'This live stream has ended' : 'این پخش زنده به پایان رسیده است'}
                             </div>
+                            <p className="text-[11px] text-zinc-300/85 max-w-xs">
+                              {isEn
+                                ? 'No recorded video file is available for this broadcast.'
+                                : 'فایل ویدیویی ضبط‌شده‌ای برای این پخش در سرور موجود نیست.'}
+                            </p>
                             <div className="flex items-center gap-4 text-xs text-zinc-300 tabular-nums">
                               <span className="inline-flex items-center gap-1">
                                 <Clock className="w-3.5 h-3.5" />
@@ -1136,12 +1224,47 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     </div>
                   )}
 
+                  {/* Recorded Replay Top Badge */}
+                  {isEndedWithReplay && !inAnyFullscreen && (
+                    <div className="absolute top-3 start-3 z-[7] pointer-events-none">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow">
+                        <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        <span>{isEn ? 'Recorded Replay' : 'بازپخش ویدیوی ضبط‌شده'}</span>
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Replay Fullscreen Button (always accessible on recorded video) */}
+                  {isEndedWithReplay && !inAnyFullscreen && (
+                    <button
+                      type="button"
+                      onClick={handleFullscreen}
+                      title={isEn ? 'Fullscreen' : 'تمام‌صفحه'}
+                      className="absolute top-3 end-3 z-[8] px-2.5 py-1.5 rounded-full bg-black/70 hover:bg-black/90 border border-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 shadow-lg cursor-pointer backdrop-blur-sm"
+                    >
+                      <Maximize className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">{isEn ? 'Fullscreen' : 'تمام‌صفحه'}</span>
+                    </button>
+                  )}
+
+                  {/* Prominent Exit Fullscreen Pill */}
+                  {inAnyFullscreen && (
+                    <button
+                      type="button"
+                      onClick={handleFullscreen}
+                      className="absolute top-4 end-4 z-[9] px-3.5 py-2 rounded-full bg-black/80 hover:bg-rose-600 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xl cursor-pointer transition backdrop-blur-sm"
+                    >
+                      <Minimize className="w-4 h-4" />
+                      <span>{isEn ? 'Exit Fullscreen' : 'خروج از تمام‌صفحه'}</span>
+                    </button>
+                  )}
+
                   {/* Unmute overlay if autoplay audio was blocked */}
                   {autoplayBlocked && (transport === 'webrtc' || transport === 'mse') && (
                     <button
                       type="button"
                       onClick={() => handleToggleMute()}
-                      className="absolute top-3 end-3 z-[6] px-3 py-1.5 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
+                      className={`absolute ${inAnyFullscreen ? 'top-16' : 'top-3'} end-3 z-[8] px-3 py-1.5 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer`}
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       <span>{isEn ? 'Unmute audio' : 'پخش صدا'}</span>
@@ -1269,7 +1392,17 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isEndedWithReplay && (
+                        <a
+                          href={replayDownloadUrl}
+                          download={`live-${stream.id}.${stream.recordingMime?.toLowerCase().includes('mp4') ? 'mp4' : 'webm'}`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600/15 hover:bg-emerald-600 text-emerald-500 hover:text-white text-xs font-bold transition"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Download Replay' : 'دانلود ویدیو'}</span>
+                        </a>
+                      )}
                       {stream.allowLikes && stream.status === 'live' && (
                         <button
                           type="button"
@@ -1364,37 +1497,104 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                 {stream.allowChat && stream.status === 'live' && (
                   <form
                     onSubmit={handleSendChat}
-                    className={`p-2.5 border-t space-y-2 ${
-                      isLightMode ? 'border-slate-200' : 'border-white/10'
+                    className={`p-3 border-t space-y-2.5 ${
+                      isLightMode ? 'border-slate-200 bg-slate-50/60' : 'border-white/10 bg-white/[0.02]'
                     }`}
                   >
-                    {!isAuthenticated && (
-                      <input
-                        type="text"
-                        value={guestName}
-                        onChange={(e) => setGuestName(e.target.value)}
-                        maxLength={50}
-                        placeholder={isEn ? 'Your name (optional)' : 'نام نمایشی شما (اختیاری)'}
-                        className={`w-full h-8 px-2.5 rounded-lg border text-[11px] focus:outline-none ${inputCls}`}
-                      />
+                    {!isAuthenticated ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`live-guest-name-${stream.id}`}
+                            className={`text-[10px] font-semibold inline-flex items-center gap-1 ${mutedText}`}
+                          >
+                            <User className="w-3 h-3 text-rose-500" />
+                            <span>{isEn ? 'Your Name' : 'نام شما'}</span>
+                          </label>
+                          <input
+                            id={`live-guest-name-${stream.id}`}
+                            type="text"
+                            value={guestName}
+                            onChange={(e) => setGuestName(e.target.value)}
+                            maxLength={50}
+                            placeholder={isEn ? 'e.g. Ali Rezaei' : 'مثلاً: علی رضایی'}
+                            className={`w-full h-8 px-2.5 rounded-lg border text-[11px] focus:outline-none ${inputCls}`}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`live-viewer-ip-${stream.id}`}
+                            className={`text-[10px] font-semibold inline-flex items-center gap-1 ${mutedText}`}
+                          >
+                            <Globe className="w-3 h-3 text-sky-500" />
+                            <span>{isEn ? 'Your System IP' : 'آدرس IP سیستم شما'}</span>
+                          </label>
+                          <input
+                            id={`live-viewer-ip-${stream.id}`}
+                            type="text"
+                            readOnly
+                            dir="ltr"
+                            value={viewerIp || '—'}
+                            title={isEn ? 'Your detected IP address (read-only)' : 'آدرس IP شناسایی‌شده سیستم شما (فقط خواندنی)'}
+                            className={`w-full h-8 px-2.5 rounded-lg border text-[11px] font-mono select-all cursor-default focus:outline-none ${
+                              isLightMode
+                                ? 'bg-slate-100 border-slate-300 text-slate-600'
+                                : 'bg-white/[0.05] border-white/10 text-sky-300'
+                            }`}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor={`live-viewer-ip-auth-${stream.id}`}
+                          className={`text-[10px] font-semibold inline-flex items-center gap-1 shrink-0 ${mutedText}`}
+                        >
+                          <Globe className="w-3 h-3 text-sky-500" />
+                          <span>{isEn ? 'Your IP:' : 'آدرس IP شما:'}</span>
+                        </label>
+                        <input
+                          id={`live-viewer-ip-auth-${stream.id}`}
+                          type="text"
+                          readOnly
+                          dir="ltr"
+                          value={viewerIp || '—'}
+                          className={`w-40 h-7 px-2 rounded-lg border text-[10px] font-mono text-center select-all cursor-default focus:outline-none ${
+                            isLightMode
+                              ? 'bg-slate-100 border-slate-300 text-slate-600'
+                              : 'bg-white/[0.05] border-white/10 text-sky-300'
+                          }`}
+                        />
+                      </div>
                     )}
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        maxLength={500}
-                        placeholder={isEn ? 'Say something...' : 'پیام خود را بنویسید...'}
-                        className={`flex-1 h-9 px-3 rounded-lg border text-xs focus:outline-none ${inputCls}`}
-                      />
-                      <button
-                        type="submit"
-                        disabled={!chatInput.trim()}
-                        className="h-9 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40 cursor-pointer"
-                        aria-label={isEn ? 'Send' : 'ارسال'}
+
+                    <div className="space-y-1">
+                      <label
+                        htmlFor={`live-chat-msg-${stream.id}`}
+                        className={`text-[10px] font-semibold inline-flex items-center gap-1 ${mutedText}`}
                       >
-                        <Send className="w-3.5 h-3.5" />
-                      </button>
+                        <MessageSquare className="w-3 h-3 text-rose-500" />
+                        <span>{isEn ? 'Your Message' : 'متن پیام'}</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id={`live-chat-msg-${stream.id}`}
+                          type="text"
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          maxLength={500}
+                          placeholder={isEn ? 'Write your message here...' : 'پیام خود را اینجا بنویسید...'}
+                          className={`flex-1 h-9 px-3 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                        />
+                        <button
+                          type="submit"
+                          disabled={!chatInput.trim()}
+                          className="h-9 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40 cursor-pointer shrink-0"
+                          aria-label={isEn ? 'Send' : 'ارسال'}
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </form>
                 )}
@@ -1405,4 +1605,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       </div>
     </div>
   );
+
+  if (!fullPage && typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };

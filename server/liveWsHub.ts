@@ -5,14 +5,17 @@ import { verifyToken } from './auth';
 import { findUserById, findUserByUsername } from './db';
 import {
   ActiveRoomRuntime,
+  appendRecordingChunk,
   appendStreamChatMessage,
   DEFAULT_LIVE_REACTIONS,
   endLiveStream,
+  finalizeRecording,
   getOrCreateRoom,
   getRoom,
   getStreamRecord,
   incrementStreamLike,
   listStreams,
+  openRecordingStream,
   recordStreamPreviewFrame,
   sanitizePlainText,
   toPublicChatMessage,
@@ -24,6 +27,7 @@ import {
 export const WS_BIN_FRAME_JPEG = 0x01;
 export const WS_BIN_MSE_CHUNK = 0x02;
 export const WS_BIN_MSE_INIT = 0x03;
+export const WS_BIN_RECORD_CHUNK = 0x04;
 
 interface ExtendedWs extends WebSocket {
   isAlive?: boolean;
@@ -166,6 +170,7 @@ function broadcastRoomStats(streamId: string): void {
 }
 
 export function notifyStreamEnded(streamId: string): void {
+  finalizeRecording(streamId);
   const dto = endLiveStream(streamId);
   if (!dto) return;
   broadcastRoomEvent(streamId, { type: 'live:ended', streamId, stream: dto });
@@ -210,6 +215,7 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
       room.relayRecentChunks = [];
       room.relayInitBuffer = null;
       room.relayRecentBuffers = [];
+      finalizeRecording(streamId);
       broadcastRoomEvent(streamId, { type: 'broadcaster:offline', streamId }, ws);
       broadcastRoomStats(streamId);
     } else if (ws.role === 'viewer' && ws.viewerId) {
@@ -327,6 +333,11 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           }
           return;
         }
+        if (kind === WS_BIN_RECORD_CHUNK) {
+          // Persist live broadcast video chunk straight to server disk for replay
+          appendRecordingChunk(ws.streamId, buf.subarray(1));
+          return;
+        }
         return;
       }
 
@@ -421,6 +432,17 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (record) {
           broadcastLobbyEvent('live:updated', toPublicLiveDto(record));
         }
+        return;
+      }
+
+      // ---- Broadcaster Server-Side Recording Meta ----
+      if (type === 'broadcaster:recording_meta') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const mime = sanitizePlainText(msg?.mime, 80);
+        const ext = msg?.ext === 'mp4' ? 'mp4' : 'webm';
+        openRecordingStream(ws.streamId, mime, ext);
         return;
       }
 
@@ -589,6 +611,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         safeSend(ws, {
           type: 'room:state',
           viewerId,
+          viewerIp: ws.clientIp || '127.0.0.1',
           stream: dto,
           // Never expose commenter IP addresses to public viewers
           chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),

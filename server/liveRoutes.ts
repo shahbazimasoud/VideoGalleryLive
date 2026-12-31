@@ -1,3 +1,4 @@
+import fs from 'fs';
 import { Router, Request, Response } from 'express';
 import { verifyToken } from './auth';
 import { findUserById, findUserByUsername, getEffectivePolicyForUser, addAuditLog } from './db';
@@ -10,7 +11,9 @@ import {
   createLiveStream,
   deleteLiveStreamRecord,
   deleteStreamChatMessage,
+  finalizeRecording,
   getIceServersConfig,
+  getSafeRecordingPath,
   getStreamRecord,
   incrementStreamLike,
   listStreams,
@@ -33,7 +36,9 @@ function extractClientIp(req: Request): string {
 
 async function resolveOptionalActor(req: Request): Promise<VideoGalleryActor | null> {
   const authHeader = String(req.headers.authorization || '');
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  const headerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const token = headerToken || queryToken;
   if (!token) return null;
   const payload = verifyToken(token);
   if (!payload) return null;
@@ -240,6 +245,7 @@ liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) =
     const iceCfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
     return res.json({
       success: true,
+      viewerIp: extractClientIp(req),
       stream: toPublicLiveDto(record),
       chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
       iceServers: iceCfg.iceServers,
@@ -248,6 +254,86 @@ liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) =
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت اطلاعات پخش زنده' });
   }
+});
+
+// Stream saved replay video of a live broadcast with HTTP Range seeking support
+liveRouter.get('/live/public/streams/:id/replay', async (req: Request, res: Response) => {
+  try {
+    const actor = await resolveOptionalActor(req);
+    const streamId = String(req.params.id || '').trim();
+    const record = getStreamRecord(streamId);
+    if (!record) {
+      return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+    }
+    if (record.visibility === 'internal' && !actor) {
+      return res.status(401).json({ success: false, error: 'برای مشاهده این ویدیو باید وارد شوید.' });
+    }
+    if (!record.hasRecording || !record.recordingFileName) {
+      return res.status(404).json({ success: false, error: 'فایل ویدیویی برای این پخش ذخیره نشده است.' });
+    }
+    const filePath = getSafeRecordingPath(record.recordingFileName);
+    if (!filePath || !fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, error: 'فایل ویدیو روی سرور یافت نشد.' });
+    }
+    const stat = fs.statSync(filePath);
+    const fileSize = stat.size;
+    if (fileSize <= 0) {
+      return res.status(404).json({ success: false, error: 'فایل ویدیو خالی است.' });
+    }
+    const contentType = record.recordingMime || (filePath.endsWith('.mp4') ? 'video/mp4' : 'video/webm');
+    const ext = filePath.endsWith('.mp4') ? 'mp4' : 'webm';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    if (req.query.download === '1') {
+      res.setHeader('Content-Disposition', `attachment; filename="${streamId}.${ext}"`);
+    }
+
+    const range = req.headers.range;
+    if (range) {
+      const m = range.match(/bytes=(\d*)-(\d*)/);
+      if (m) {
+        const start = m[1] ? parseInt(m[1], 10) : 0;
+        const end = m[2] ? Math.min(parseInt(m[2], 10), fileSize - 1) : fileSize - 1;
+        if (!Number.isNaN(start) && !Number.isNaN(end) && start <= end && start < fileSize) {
+          const chunkSize = end - start + 1;
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+          res.setHeader('Content-Length', chunkSize);
+          fs.createReadStream(filePath, { start, end }).pipe(res);
+          return;
+        }
+      }
+      res.status(416);
+      res.setHeader('Content-Range', `bytes */${fileSize}`);
+      res.end();
+      return;
+    }
+
+    res.setHeader('Content-Length', fileSize);
+    fs.createReadStream(filePath).pipe(res);
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در پخش ویدیوی ذخیره‌شده' });
+  }
+});
+
+// Explicitly finalize server-side recording after stream stops
+liveRouter.post('/live/streams/:id/recording/finalize', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'دسترسی غیرمجاز.' });
+  }
+  finalizeRecording(streamId);
+  return res.json({ success: true, stream: toPublicLiveDto(record) });
 });
 
 // Create / start a live stream in a channel

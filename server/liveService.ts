@@ -49,6 +49,10 @@ export interface LiveStreamRecord {
   totalViews: number;
   likesCount: number;
   previewImageDataUrl: string | null;
+  hasRecording?: boolean;
+  recordingFileName?: string | null;
+  recordingMime?: string | null;
+  recordingSizeBytes?: number;
   broadcasterKeyHash: string;
   chatMessages: LiveChatMessage[];
 }
@@ -82,6 +86,9 @@ export interface LiveStreamPublicDto {
   commentsCount: number;
   broadcasterOnline: boolean;
   previewImageDataUrl: string | null;
+  hasRecording: boolean;
+  recordingMime: string | null;
+  recordingSizeBytes: number;
 }
 
 export interface ViewerSession {
@@ -117,13 +124,150 @@ export interface ActiveRoomRuntime {
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
+const RECORDINGS_DIR = path.join(DATA_DIR, 'live_recordings');
 const STORE_PATH = path.join(DATA_DIR, 'live_streams.json');
 const MAX_PERSISTED_STREAMS = 100;
 const MAX_CHAT_HISTORY = 500;
 const MAX_PREVIEW_BYTES = 260_000;
+const MAX_RECORDING_BYTES = 512 * 1024 * 1024; // 512 MB safety cap per live replay
 
 const streamsMap = new Map<string, LiveStreamRecord>();
 const roomsMap = new Map<string, ActiveRoomRuntime>();
+
+interface ActiveRecordingHandle {
+  fileName: string;
+  filePath: string;
+  mime: string;
+  ws: fs.WriteStream;
+  bytesWritten: number;
+}
+const recordingHandles = new Map<string, ActiveRecordingHandle>();
+
+export function getSafeRecordingPath(fileName: string | null | undefined): string | null {
+  if (!fileName || typeof fileName !== 'string') return null;
+  const base = path.basename(fileName.trim());
+  if (!/^live-[A-Za-z0-9_-]{4,80}\.(webm|mp4)$/.test(base)) return null;
+  const resolved = path.resolve(RECORDINGS_DIR, base);
+  if (!resolved.startsWith(RECORDINGS_DIR + path.sep)) return null;
+  return resolved;
+}
+
+export function openRecordingStream(
+  streamId: string,
+  rawMime?: string,
+  rawExt?: string
+): { fileName: string; mime: string } | null {
+  const record = streamsMap.get(streamId);
+  if (!record || record.status !== 'live') return null;
+  if (!/^live-[A-Za-z0-9_-]{4,80}$/.test(streamId)) return null;
+
+  const existing = recordingHandles.get(streamId);
+  if (existing) {
+    return { fileName: existing.fileName, mime: existing.mime };
+  }
+
+  const ext = rawExt === 'mp4' || (typeof rawMime === 'string' && rawMime.toLowerCase().includes('mp4'))
+    ? 'mp4'
+    : 'webm';
+  const cleanMime = ext === 'mp4' ? 'video/mp4' : 'video/webm';
+  const fileName = `${streamId}.${ext}`;
+  const filePath = getSafeRecordingPath(fileName);
+  if (!filePath) return null;
+
+  try {
+    if (!fs.existsSync(RECORDINGS_DIR)) {
+      fs.mkdirSync(RECORDINGS_DIR, { recursive: true });
+    }
+    // Check if we're resuming after a brief WS reconnect for the same stream
+    const alreadyExists = fs.existsSync(filePath);
+    const existingSize = alreadyExists ? fs.statSync(filePath).size : 0;
+    const writeStream = fs.createWriteStream(filePath, { flags: alreadyExists ? 'a' : 'w' });
+    writeStream.on('error', (err) => {
+      console.warn('[LiveService] Recording write warning:', (err as any)?.message || err);
+    });
+    recordingHandles.set(streamId, {
+      fileName,
+      filePath,
+      mime: cleanMime,
+      ws: writeStream,
+      bytesWritten: existingSize,
+    });
+    record.recordingFileName = fileName;
+    record.recordingMime = cleanMime;
+    scheduleSave();
+    return { fileName, mime: cleanMime };
+  } catch (err) {
+    console.warn('[LiveService] Failed to open recording file:', (err as any)?.message || err);
+    return null;
+  }
+}
+
+export function appendRecordingChunk(streamId: string, chunk: Buffer): boolean {
+  if (!chunk || chunk.length === 0) return false;
+  let handle = recordingHandles.get(streamId);
+  if (!handle) {
+    const opened = openRecordingStream(streamId);
+    if (!opened) return false;
+    handle = recordingHandles.get(streamId);
+    if (!handle) return false;
+  }
+  if (handle.bytesWritten + chunk.length > MAX_RECORDING_BYTES) return false;
+  try {
+    handle.ws.write(chunk);
+    handle.bytesWritten += chunk.length;
+    const record = streamsMap.get(streamId);
+    if (record && handle.bytesWritten > 0) {
+      record.hasRecording = true;
+      record.recordingSizeBytes = handle.bytesWritten;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function finalizeRecording(streamId: string): void {
+  const handle = recordingHandles.get(streamId);
+  const record = streamsMap.get(streamId);
+  if (handle) {
+    recordingHandles.delete(streamId);
+    try {
+      handle.ws.end();
+    } catch {}
+    try {
+      if (fs.existsSync(handle.filePath)) {
+        const size = fs.statSync(handle.filePath).size;
+        if (size > 1024 && record) {
+          record.hasRecording = true;
+          record.recordingFileName = handle.fileName;
+          record.recordingMime = handle.mime;
+          record.recordingSizeBytes = size;
+          scheduleSave();
+        } else if (size === 0) {
+          fs.unlinkSync(handle.filePath);
+          if (record) {
+            record.hasRecording = false;
+            record.recordingFileName = null;
+            record.recordingSizeBytes = 0;
+            scheduleSave();
+          }
+        }
+      }
+    } catch {}
+  } else if (record?.recordingFileName) {
+    const p = getSafeRecordingPath(record.recordingFileName);
+    try {
+      if (p && fs.existsSync(p)) {
+        const size = fs.statSync(p).size;
+        if (size > 1024) {
+          record.hasRecording = true;
+          record.recordingSizeBytes = size;
+          scheduleSave();
+        }
+      }
+    } catch {}
+  }
+}
 
 let saveTimer: NodeJS.Timeout | null = null;
 let initialized = false;
@@ -229,11 +373,24 @@ export function initLiveStreams(): void {
           );
           changed = true;
         }
+        const recPath = getSafeRecordingPath(item.recordingFileName);
+        let hasRec = false;
+        let recSize = 0;
+        if (recPath && fs.existsSync(recPath)) {
+          try {
+            recSize = fs.statSync(recPath).size;
+            hasRec = recSize > 1024;
+          } catch {}
+        }
         streamsMap.set(item.id, {
           ...item,
           showOnHome: item.showOnHome !== false,
           allowReactions: item.allowReactions !== false,
           allowedReactions: sanitizeAllowedReactions(item.allowedReactions),
+          hasRecording: hasRec,
+          recordingFileName: hasRec ? item.recordingFileName : null,
+          recordingMime: hasRec ? (item.recordingMime || 'video/webm') : null,
+          recordingSizeBytes: hasRec ? recSize : 0,
           chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
           previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
         });
@@ -319,6 +476,9 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     commentsCount: Array.isArray(record.chatMessages) ? record.chatMessages.length : 0,
     broadcasterOnline,
     previewImageDataUrl: record.previewImageDataUrl,
+    hasRecording: Boolean(record.hasRecording && record.recordingFileName),
+    recordingMime: record.hasRecording ? (record.recordingMime || 'video/webm') : null,
+    recordingSizeBytes: Number(record.recordingSizeBytes) || 0,
   };
 }
 
@@ -482,6 +642,15 @@ export function endLiveStream(streamId: string): LiveStreamPublicDto | null {
 export function deleteLiveStreamRecord(streamId: string): boolean {
   const record = streamsMap.get(streamId);
   if (!record) return false;
+  finalizeRecording(streamId);
+  if (record.recordingFileName) {
+    const recPath = getSafeRecordingPath(record.recordingFileName);
+    if (recPath && fs.existsSync(recPath)) {
+      try {
+        fs.unlinkSync(recPath);
+      } catch {}
+    }
+  }
   roomsMap.delete(streamId);
   streamsMap.delete(streamId);
   scheduleSave();

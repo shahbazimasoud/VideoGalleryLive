@@ -8,6 +8,7 @@ export type LiveQualityPreset = '720p' | '480p' | '360p';
 export const WS_BIN_FRAME_JPEG = 0x01;
 export const WS_BIN_MSE_CHUNK = 0x02;
 export const WS_BIN_MSE_INIT = 0x03;
+export const WS_BIN_RECORD_CHUNK = 0x04;
 
 export const DEFAULT_LIVE_REACTIONS: string[] = ['❤️', '👍', '🔥', '👏', '😂', '😮'];
 
@@ -55,6 +56,9 @@ export interface LiveStreamDto {
   commentsCount: number;
   broadcasterOnline: boolean;
   previewImageDataUrl: string | null;
+  hasRecording?: boolean;
+  recordingMime?: string | null;
+  recordingSizeBytes?: number;
 }
 
 export interface LiveChannelOption {
@@ -201,6 +205,15 @@ export function buildLiveShareUrl(streamId: string): string {
   return url.toString();
 }
 
+export function buildLiveReplayUrl(streamId: string, download = false): string {
+  const qs = new URLSearchParams();
+  const token = getAuthToken();
+  if (token) qs.set('token', token);
+  if (download) qs.set('download', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return `/api/live/public/streams/${encodeURIComponent(streamId)}/replay${suffix}`;
+}
+
 export async function fetchLiveStreams(params?: {
   status?: 'live' | 'ended' | 'all';
   categoryId?: string;
@@ -269,6 +282,7 @@ export async function fetchLiveStreamDetail(streamId: string): Promise<{
   chatMessages: LiveChatMessageDto[];
   iceServers: RTCIceServer[];
   useRelayOnly?: boolean;
+  viewerIp?: string;
 }> {
   const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}`, {
     headers: authHeaders(false),
@@ -333,6 +347,14 @@ export async function updateLiveStreamApi(
 
 export async function endLiveStreamApi(streamId: string): Promise<{ stream: LiveStreamDto }> {
   const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}/end`, {
+    method: 'POST',
+    headers: authHeaders(true),
+  });
+  return parseJson(res);
+}
+
+export async function finalizeLiveRecordingApi(streamId: string): Promise<{ stream: LiveStreamDto }> {
+  const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}/recording/finalize`, {
     method: 'POST',
     headers: authHeaders(true),
   });
