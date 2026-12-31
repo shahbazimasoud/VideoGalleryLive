@@ -723,6 +723,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           return;
         }
         if (msg.type === 'live:updated' && msg.stream) {
+          if (msg.stream.visibility === 'internal' && !isAuthenticated) {
+            closePc();
+            teardownMse();
+            setError(
+              isEn
+                ? 'This broadcast is now internal. Please sign in to continue watching.'
+                : 'این پخش زنده به حالت داخلی تغییر یافته است. برای ادامه تماشا وارد حساب کاربری شوید.'
+            );
+            return;
+          }
           setStream(msg.stream);
           if (msg.stream.previewImageDataUrl && transportRef.current === 'connecting') {
             void drawFrameToCanvas(msg.stream.previewImageDataUrl);

@@ -14,6 +14,7 @@ import {
   Users,
   Heart,
   MessageSquare,
+  MessageSquareOff,
   Send,
   Copy,
   Check,
@@ -23,6 +24,8 @@ import {
   Download,
   AlertTriangle,
   Eye,
+  EyeOff,
+  Lock,
   Clock,
   Circle,
   Smile,
@@ -97,6 +100,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const [allowReactions, setAllowReactions] = useState(true);
   const [allowedReactions, setAllowedReactions] = useState<string[]>([...DEFAULT_LIVE_REACTIONS]);
   const [showReactionSettings, setShowReactionSettings] = useState(false);
+  const [settingsSavingKey, setSettingsSavingKey] = useState<string | null>(null);
+  const [settingsNotice, setSettingsNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const settingsNoticeTimerRef = useRef<number | null>(null);
   const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
   const [recordLocally, setRecordLocally] = useState(false);
 
@@ -407,6 +413,10 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       window.clearInterval(frameIntervalRef.current);
       frameIntervalRef.current = null;
     }
+    if (settingsNoticeTimerRef.current !== null) {
+      window.clearTimeout(settingsNoticeTimerRef.current);
+      settingsNoticeTimerRef.current = null;
+    }
     if (timerIntervalRef.current !== null) {
       window.clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = null;
@@ -615,6 +625,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     setShowEndConfirm(false);
     setEndingBusy(false);
     setShowReactionSettings(false);
+    setSettingsSavingKey(null);
+    setSettingsNotice(null);
     setFloatingReactions([]);
     if (recordedUrl) {
       URL.revokeObjectURL(recordedUrl);
@@ -1075,6 +1087,20 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           }, 2700);
           return;
         }
+        if (msg.type === 'live:updated' && msg.stream) {
+          setActiveStream(msg.stream);
+          if (typeof msg.stream.allowChat === 'boolean') setAllowChat(msg.stream.allowChat);
+          if (typeof msg.stream.allowLikes === 'boolean') setAllowLikes(msg.stream.allowLikes);
+          if (typeof msg.stream.allowReactions === 'boolean') setAllowReactions(msg.stream.allowReactions);
+          if (Array.isArray(msg.stream.allowedReactions) && msg.stream.allowedReactions.length > 0) {
+            setAllowedReactions(msg.stream.allowedReactions);
+          }
+          if (typeof msg.stream.showOnHome === 'boolean') setShowOnHome(msg.stream.showOnHome);
+          if (msg.stream.visibility === 'public' || msg.stream.visibility === 'internal') {
+            setVisibility(msg.stream.visibility);
+          }
+          return;
+        }
         if (msg.type === 'chat:deleted' && msg.messageId) {
           setChatMessages((prev) => prev.filter((m) => m.id !== msg.messageId));
           return;
@@ -1156,6 +1182,121 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {}
+  };
+
+  const flashSettingsNotice = useCallback((type: 'ok' | 'err', text: string) => {
+    if (settingsNoticeTimerRef.current !== null) {
+      window.clearTimeout(settingsNoticeTimerRef.current);
+    }
+    setSettingsNotice({ type, text });
+    settingsNoticeTimerRef.current = window.setTimeout(() => {
+      setSettingsNotice(null);
+      settingsNoticeTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const applyLiveSetting = useCallback(
+    async (
+      key: string,
+      patch: {
+        allowChat?: boolean;
+        allowLikes?: boolean;
+        allowReactions?: boolean;
+        allowedReactions?: string[];
+        showOnHome?: boolean;
+        visibility?: LiveStreamVisibility;
+      },
+      successMsg: string,
+      rollback: () => void
+    ) => {
+      const streamId = activeStreamIdRef.current;
+      if (!streamId) return;
+      setSettingsSavingKey(key);
+      try {
+        const res = await updateLiveStreamApi(streamId, patch);
+        setActiveStream(res.stream);
+        flashSettingsNotice('ok', successMsg);
+      } catch (err: any) {
+        rollback();
+        flashSettingsNotice(
+          'err',
+          err?.message || (isEn ? 'Failed to apply change.' : 'اعمال تغییر انجام نشد.')
+        );
+      } finally {
+        setSettingsSavingKey((prev) => (prev === key ? null : prev));
+      }
+    },
+    [flashSettingsNotice, isEn]
+  );
+
+  const handleToggleLiveChat = () => {
+    const prev = allowChat;
+    const next = !prev;
+    setAllowChat(next);
+    void applyLiveSetting(
+      'allowChat',
+      { allowChat: next },
+      next
+        ? isEn ? 'Live chat enabled' : 'چت زنده فعال شد'
+        : isEn ? 'Live chat disabled' : 'چت زنده قطع شد',
+      () => setAllowChat(prev)
+    );
+  };
+
+  const handleToggleLiveLikes = () => {
+    const prev = allowLikes;
+    const next = !prev;
+    setAllowLikes(next);
+    void applyLiveSetting(
+      'allowLikes',
+      { allowLikes: next },
+      next
+        ? isEn ? 'Likes enabled' : 'لایک فعال شد'
+        : isEn ? 'Likes disabled' : 'لایک غیرفعال شد',
+      () => setAllowLikes(prev)
+    );
+  };
+
+  const handleToggleLiveReactions = () => {
+    const prev = allowReactions;
+    const next = !prev;
+    setAllowReactions(next);
+    void applyLiveSetting(
+      'allowReactions',
+      { allowReactions: next },
+      next
+        ? isEn ? 'Emoji reactions enabled' : 'ری‌اکت ایموجی فعال شد'
+        : isEn ? 'Emoji reactions disabled' : 'ری‌اکت ایموجی غیرفعال شد',
+      () => setAllowReactions(prev)
+    );
+  };
+
+  const handleToggleLiveShowOnHome = () => {
+    const prev = showOnHome;
+    const next = !prev;
+    setShowOnHome(next);
+    void applyLiveSetting(
+      'showOnHome',
+      { showOnHome: next },
+      next
+        ? isEn ? 'Visible on homepage' : 'نمایش در صفحه اصلی فعال شد'
+        : isEn ? 'Hidden from homepage' : 'از صفحه اصلی پنهان شد',
+      () => setShowOnHome(prev)
+    );
+  };
+
+  const handleToggleLiveVisibility = () => {
+    const prev = visibility;
+    const next: LiveStreamVisibility = prev === 'public' ? 'internal' : 'public';
+    setVisibility(next);
+    void applyLiveSetting(
+      'visibility',
+      { visibility: next },
+      next === 'public'
+        ? isEn ? 'Set to Public' : 'پخش به حالت عمومی تغییر یافت'
+        : isEn ? 'Set to Internal' : 'پخش به حالت داخلی (فقط کاربران واردشده) تغییر یافت',
+      () => setVisibility(prev)
+    );
   };
 
   const handleCloseAttempt = () => {
@@ -1503,10 +1644,10 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                         className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
                           showReactionSettings ? 'bg-rose-600/20 border-rose-500 text-rose-500' : cardBg
                         }`}
-                        title={isEn ? 'Configure reactions' : 'تنظیم ری‌اکت‌ها'}
+                        title={isEn ? 'Choose reaction emojis' : 'انتخاب ایموجی‌های ری‌اکت'}
                       >
                         <Smile className="w-4 h-4" />
-                        <span className="hidden sm:inline">{isEn ? 'Reactions' : 'ری‌اکت‌ها'}</span>
+                        <span className="hidden sm:inline">{isEn ? 'Emojis' : 'انتخاب ایموجی‌ها'}</span>
                       </button>
                       <button
                         type="button"
@@ -1521,53 +1662,144 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                   )}
                 </div>
 
-                {/* Live Reaction Customization Bar (Editable mid-broadcast!) */}
-                {stage === 'live' && showReactionSettings && (
+                {/* Instant Live Interaction Controls (applied immediately to all viewers) */}
+                {stage === 'live' && (
                   <div className={`p-3 rounded-xl border space-y-2.5 ${cardBg}`}>
-                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                      <label className="inline-flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={allowReactions}
-                          onChange={(e) => {
-                            const next = e.target.checked;
-                            setAllowReactions(next);
-                            if (activeStreamIdRef.current) {
-                              void updateLiveStreamApi(activeStreamIdRef.current, { allowReactions: next });
-                            }
-                          }}
-                          className="accent-rose-600 w-4 h-4"
-                        />
-                        <span>{isEn ? 'Allow viewer emoji reactions' : 'فعال بودن ری‌اکت ایموجی برای بینندگان'}</span>
-                      </label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`text-[11px] font-bold ${mutedText}`}>
+                        {isEn ? 'Live Viewer Controls (Instant):' : 'کنترل لحظه‌ای تعامل بینندگان:'}
+                      </span>
+                      {settingsNotice && (
+                        <span
+                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                            settingsNotice.type === 'ok'
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-rose-500/15 text-rose-500'
+                          }`}
+                        >
+                          {settingsNotice.text}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => {
-                          if (activeStreamIdRef.current) {
-                            void updateLiveStreamApi(activeStreamIdRef.current, {
-                              allowReactions,
-                              allowedReactions,
-                            });
-                          }
-                          setShowReactionSettings(false);
-                        }}
-                        className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                        disabled={settingsSavingKey === 'allowChat'}
+                        onClick={handleToggleLiveChat}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                          allowChat
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/25'
+                            : isLightMode
+                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
+                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
+                        }`}
                       >
-                        {isEn ? 'Apply' : 'اعمال'}
+                        {allowChat ? <MessageSquare className="w-3.5 h-3.5" /> : <MessageSquareOff className="w-3.5 h-3.5" />}
+                        <span>{allowChat ? (isEn ? 'Chat: ON' : 'کامنت: فعال') : isEn ? 'Chat: OFF' : 'کامنت: قطع'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={settingsSavingKey === 'allowLikes'}
+                        onClick={handleToggleLiveLikes}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                          allowLikes
+                            ? 'bg-rose-500/15 border-rose-500/40 text-rose-500 hover:bg-rose-500/25'
+                            : isLightMode
+                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
+                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
+                        }`}
+                      >
+                        <Heart className={`w-3.5 h-3.5 ${allowLikes ? 'fill-current' : ''}`} />
+                        <span>{allowLikes ? (isEn ? 'Likes: ON' : 'لایک: فعال') : isEn ? 'Likes: OFF' : 'لایک: قطع'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={settingsSavingKey === 'allowReactions'}
+                        onClick={handleToggleLiveReactions}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                          allowReactions
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-500 hover:bg-amber-500/25'
+                            : isLightMode
+                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
+                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
+                        }`}
+                      >
+                        <Smile className="w-3.5 h-3.5" />
+                        <span>{allowReactions ? (isEn ? 'Emoji: ON' : 'ایموجی: فعال') : isEn ? 'Emoji: OFF' : 'ایموجی: قطع'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={settingsSavingKey === 'showOnHome'}
+                        onClick={handleToggleLiveShowOnHome}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                          showOnHome
+                            ? 'bg-sky-500/15 border-sky-500/40 text-sky-500 hover:bg-sky-500/25'
+                            : isLightMode
+                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
+                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
+                        }`}
+                      >
+                        {showOnHome ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        <span>
+                          {showOnHome
+                            ? isEn ? 'Home: ON' : 'صفحه اصلی: فعال'
+                            : isEn ? 'Home: OFF' : 'صفحه اصلی: مخفی'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={settingsSavingKey === 'visibility'}
+                        onClick={handleToggleLiveVisibility}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
+                          visibility === 'public'
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/25'
+                            : 'bg-amber-500/15 border-amber-500/40 text-amber-500 hover:bg-amber-500/25'
+                        }`}
+                      >
+                        {visibility === 'public' ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                        <span>
+                          {visibility === 'public'
+                            ? isEn ? 'Public' : 'عمومی'
+                            : isEn ? 'Internal' : 'فقط داخلی'}
+                        </span>
                       </button>
                     </div>
-                    {allowReactions && (
-                      <ReactionPicker
-                        selected={allowedReactions}
-                        onChange={(next) => {
-                          setAllowedReactions(next);
-                          if (activeStreamIdRef.current) {
-                            void updateLiveStreamApi(activeStreamIdRef.current, { allowedReactions: next });
-                          }
-                        }}
-                        isLightMode={isLightMode}
-                        isEn={isEn}
-                      />
+
+                    {showReactionSettings && (
+                      <div className="pt-2 border-t border-white/10 space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                          <span>
+                            {isEn ? 'Select allowed reaction emojis:' : 'ایموجی‌های مجاز برای ری‌اکت:'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowReactionSettings(false)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            {isEn ? 'Done' : 'بستن'}
+                          </button>
+                        </div>
+                        <ReactionPicker
+                          selected={allowedReactions}
+                          onChange={(next) => {
+                            const prev = allowedReactions;
+                            setAllowedReactions(next);
+                            void applyLiveSetting(
+                              'allowedReactions',
+                              { allowedReactions: next },
+                              isEn ? 'Reaction emojis updated' : 'ایموجی‌ها به‌روزرسانی شد',
+                              () => setAllowedReactions(prev)
+                            );
+                          }}
+                          isLightMode={isLightMode}
+                          isEn={isEn}
+                        />
+                      </div>
                     )}
                   </div>
                 )}
@@ -1698,7 +1930,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     )}
                     <div ref={chatEndRef} />
                   </div>
-                  {allowChat && (
+                  {allowChat ? (
                     <form
                       onSubmit={handleSendChat}
                       className={`p-2.5 border-t flex items-center gap-2 ${
@@ -1722,6 +1954,26 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                         <Send className="w-3.5 h-3.5" />
                       </button>
                     </form>
+                  ) : (
+                    <div
+                      className={`p-2.5 border-t flex items-center justify-between gap-2 text-xs ${
+                        isLightMode
+                          ? 'border-slate-200 bg-amber-50 text-amber-800'
+                          : 'border-white/10 bg-amber-500/10 text-amber-300'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <MessageSquareOff className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isEn ? 'Chat is paused for viewers.' : 'کامنت برای بینندگان قطع است.'}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleToggleLiveChat}
+                        className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                      >
+                        {isEn ? 'Enable' : 'فعال‌سازی'}
+                      </button>
+                    </div>
                   )}
                 </div>
               ) : (

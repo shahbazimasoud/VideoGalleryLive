@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.4';
+export const APP_VERSION = '1.34.5';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.5',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'افزودن کنترل لحظه‌ای تعامل بینندگان (کامنت، لایک، ایموجی، صفحه اصلی و دسترسی) حین پخش زنده',
+    title_en: 'Instant Mid-Broadcast Live Controls (Chat, Likes, Emoji Reactions, Homepage & Visibility)',
+    changes: [
+      'افزودن نوار کنترل سریع در استودیو پخش زنده پس از شروع پخش برای قطع یا فعال‌سازی لحظه‌ای کامنت (چت زنده)، لایک، ری‌اکت ایموجی، نمایش در صفحه اصلی و تغییر دسترسی (عمومی/داخلی)',
+      'اعمال آنی تغییرات سمت سرور (PATCH + پخش WebSocket) و نمایش وضعیت اعمال‌شده یا بازگشت خودکار در صورت خطا',
+      'حذف فوری پخش از صفحه اصلی و قطع نمایش برای مهمان‌ها هنگام تغییر پخش زنده به حالت «فقط داخلی»',
+      'نمایش پیام راهنما و دکمه «فعال‌سازی» سریع در کادر چت استودیو هنگام قطع بودن کامنت‌ها و همگام‌سازی خودکار تنظیمات در صورت تغییر از پنل مدیریت',
+    ],
+    changes_en: [
+      'Added an instant live interaction control bar in Go Live Studio while broadcasting to toggle Chat/Comments, Likes, Emoji Reactions, Homepage visibility, and Public/Internal access on the fly',
+      'Applied changes immediately server-side with WebSocket live:updated sync, brief confirmation badge, and automatic optimistic rollback on failure',
+      'Immediately removed streams from unauthenticated homepage lobbies and viewer modals when switched to Internal mid-broadcast',
+      'Added a paused-chat status bar with a quick Enable button in the studio chat panel and synced live:updated changes from Live Management in real time',
+    ],
+  },
   {
     version: '1.34.4',
     releaseDate: '2026-12-31',

@@ -120,7 +120,11 @@ export function broadcastLobbyEvent(event: string, streamDto: ReturnType<typeof 
       safeSend(client, { type: 'live:deleted', streamId: streamDto.id });
       continue;
     }
-    if (isInternal && !client.lobbyIncludeInternal) continue;
+    if (isInternal && !client.lobbyIncludeInternal) {
+      // Remove immediately from unauthenticated homepage lobby when switched to internal
+      safeSend(client, { type: 'live:deleted', streamId: streamDto.id });
+      continue;
+    }
     safeSend(client, { type: event, stream: streamDto });
   }
 }
