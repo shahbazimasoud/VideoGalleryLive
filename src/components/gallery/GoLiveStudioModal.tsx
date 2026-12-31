@@ -72,6 +72,106 @@ interface GoLiveStudioModalProps {
 
 type StudioStage = 'setup' | 'starting' | 'live' | 'ended';
 
+interface IosSwitchRowProps {
+  checked: boolean;
+  disabled?: boolean;
+  loading?: boolean;
+  isLightMode: boolean;
+  activeTrackClass?: string;
+  activeIconClass: string;
+  inactiveIconClass?: string;
+  icon: React.ReactNode;
+  label: string;
+  statusText: string;
+  onToggle: () => void;
+}
+
+const IosSwitchRow: React.FC<IosSwitchRowProps> = ({
+  checked,
+  disabled = false,
+  loading = false,
+  isLightMode,
+  activeTrackClass = 'bg-emerald-500',
+  activeIconClass,
+  inactiveIconClass,
+  icon,
+  label,
+  statusText,
+  onToggle,
+}) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    disabled={disabled || loading}
+    onClick={onToggle}
+    className={`group w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border text-start transition-all duration-150 cursor-pointer disabled:opacity-60 disabled:cursor-wait ${
+      isLightMode
+        ? 'bg-white border-slate-200/90 hover:border-slate-300 shadow-[0_1px_2px_rgba(15,23,42,0.04)]'
+        : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.07] hover:border-white/20'
+    }`}
+  >
+    <div className="flex items-center gap-2.5 min-w-0">
+      <span
+        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+          checked
+            ? activeIconClass
+            : inactiveIconClass ||
+              (isLightMode
+                ? 'bg-slate-100 text-slate-400'
+                : 'bg-white/10 text-zinc-400')
+        }`}
+      >
+        {icon}
+      </span>
+      <div className="min-w-0 leading-tight">
+        <div
+          className={`text-xs font-semibold truncate ${
+            isLightMode ? 'text-slate-800' : 'text-zinc-100'
+          }`}
+        >
+          {label}
+        </div>
+        <div
+          className={`text-[10px] font-medium mt-0.5 truncate ${
+            checked
+              ? isLightMode
+                ? 'text-emerald-600'
+                : 'text-emerald-400'
+              : isLightMode
+              ? 'text-slate-400'
+              : 'text-zinc-400'
+          }`}
+        >
+          {statusText}
+        </div>
+      </div>
+    </div>
+
+    <span
+      dir="ltr"
+      aria-hidden="true"
+      className={`relative inline-flex h-[26px] w-[46px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-200 ease-out shadow-inner ${
+        checked
+          ? activeTrackClass
+          : isLightMode
+          ? 'bg-slate-300/90'
+          : 'bg-zinc-600/80'
+      }`}
+    >
+      <span
+        className={`pointer-events-none flex h-[22px] w-[22px] items-center justify-center rounded-full bg-white shadow-[0_2px_5px_rgba(0,0,0,0.22)] ring-1 ring-black/5 transition-transform duration-200 ease-out ${
+          checked ? 'translate-x-[20px]' : 'translate-x-0'
+        }`}
+      >
+        {loading && (
+          <Loader2 className="w-3 h-3 animate-spin text-slate-500" />
+        )}
+      </span>
+    </span>
+  </button>
+);
+
 export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   open,
   isLightMode,
@@ -1706,92 +1806,67 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={settingsSavingKey === 'allowChat'}
-                        onClick={handleToggleLiveChat}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
-                          allowChat
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/25'
-                            : isLightMode
-                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
-                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
-                        }`}
-                      >
-                        {allowChat ? <MessageSquare className="w-3.5 h-3.5" /> : <MessageSquareOff className="w-3.5 h-3.5" />}
-                        <span>{allowChat ? (isEn ? 'Chat: ON' : 'کامنت: فعال') : isEn ? 'Chat: OFF' : 'کامنت: قطع'}</span>
-                      </button>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      <IosSwitchRow
+                        checked={allowChat}
+                        loading={settingsSavingKey === 'allowChat'}
+                        isLightMode={isLightMode}
+                        activeTrackClass="bg-[#34C759]"
+                        activeIconClass="bg-emerald-500/15 text-emerald-500"
+                        icon={allowChat ? <MessageSquare className="w-3.5 h-3.5" /> : <MessageSquareOff className="w-3.5 h-3.5" />}
+                        label={isEn ? 'Live Chat' : 'کامنت (چت زنده)'}
+                        statusText={allowChat ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'قطع'}
+                        onToggle={handleToggleLiveChat}
+                      />
 
-                      <button
-                        type="button"
-                        disabled={settingsSavingKey === 'allowLikes'}
-                        onClick={handleToggleLiveLikes}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
-                          allowLikes
-                            ? 'bg-rose-500/15 border-rose-500/40 text-rose-500 hover:bg-rose-500/25'
-                            : isLightMode
-                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
-                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
-                        }`}
-                      >
-                        <Heart className={`w-3.5 h-3.5 ${allowLikes ? 'fill-current' : ''}`} />
-                        <span>{allowLikes ? (isEn ? 'Likes: ON' : 'لایک: فعال') : isEn ? 'Likes: OFF' : 'لایک: قطع'}</span>
-                      </button>
+                      <IosSwitchRow
+                        checked={allowLikes}
+                        loading={settingsSavingKey === 'allowLikes'}
+                        isLightMode={isLightMode}
+                        activeTrackClass="bg-rose-500"
+                        activeIconClass="bg-rose-500/15 text-rose-500"
+                        icon={<Heart className={`w-3.5 h-3.5 ${allowLikes ? 'fill-current' : ''}`} />}
+                        label={isEn ? 'Likes' : 'لایک'}
+                        statusText={allowLikes ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'قطع'}
+                        onToggle={handleToggleLiveLikes}
+                      />
 
-                      <button
-                        type="button"
-                        disabled={settingsSavingKey === 'allowReactions'}
-                        onClick={handleToggleLiveReactions}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
-                          allowReactions
-                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-500 hover:bg-amber-500/25'
-                            : isLightMode
-                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
-                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
-                        }`}
-                      >
-                        <Smile className="w-3.5 h-3.5" />
-                        <span>{allowReactions ? (isEn ? 'Emoji: ON' : 'ایموجی: فعال') : isEn ? 'Emoji: OFF' : 'ایموجی: قطع'}</span>
-                      </button>
+                      <IosSwitchRow
+                        checked={allowReactions}
+                        loading={settingsSavingKey === 'allowReactions'}
+                        isLightMode={isLightMode}
+                        activeTrackClass="bg-amber-500"
+                        activeIconClass="bg-amber-500/15 text-amber-500"
+                        icon={<Smile className="w-3.5 h-3.5" />}
+                        label={isEn ? 'Emoji Reactions' : 'ایموجی (ری‌اکت)'}
+                        statusText={allowReactions ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'قطع'}
+                        onToggle={handleToggleLiveReactions}
+                      />
 
-                      <button
-                        type="button"
-                        disabled={settingsSavingKey === 'showOnHome'}
-                        onClick={handleToggleLiveShowOnHome}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
-                          showOnHome
-                            ? 'bg-sky-500/15 border-sky-500/40 text-sky-500 hover:bg-sky-500/25'
-                            : isLightMode
-                            ? 'bg-slate-200 border-slate-300 text-slate-600 hover:bg-slate-300'
-                            : 'bg-white/5 border-white/15 text-zinc-400 hover:bg-white/10'
-                        }`}
-                      >
-                        {showOnHome ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                        <span>
-                          {showOnHome
-                            ? isEn ? 'Home: ON' : 'صفحه اصلی: فعال'
-                            : isEn ? 'Home: OFF' : 'صفحه اصلی: مخفی'}
-                        </span>
-                      </button>
+                      <IosSwitchRow
+                        checked={showOnHome}
+                        loading={settingsSavingKey === 'showOnHome'}
+                        isLightMode={isLightMode}
+                        activeTrackClass="bg-sky-500"
+                        activeIconClass="bg-sky-500/15 text-sky-500"
+                        icon={showOnHome ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        label={isEn ? 'Homepage' : 'نمایش در صفحه اصلی'}
+                        statusText={showOnHome ? (isEn ? 'Visible' : 'فعال') : isEn ? 'Hidden' : 'مخفی'}
+                        onToggle={handleToggleLiveShowOnHome}
+                      />
 
-                      <button
-                        type="button"
-                        disabled={settingsSavingKey === 'visibility'}
-                        onClick={handleToggleLiveVisibility}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer disabled:opacity-60 ${
-                          visibility === 'public'
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/25'
-                            : 'bg-amber-500/15 border-amber-500/40 text-amber-500 hover:bg-amber-500/25'
-                        }`}
-                      >
-                        {visibility === 'public' ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                        <span>
-                          {visibility === 'public'
-                            ? isEn ? 'Public' : 'عمومی'
-                            : isEn ? 'Internal' : 'فقط داخلی'}
-                        </span>
-                      </button>
+                      <IosSwitchRow
+                        checked={visibility === 'public'}
+                        loading={settingsSavingKey === 'visibility'}
+                        isLightMode={isLightMode}
+                        activeTrackClass="bg-[#34C759]"
+                        activeIconClass="bg-emerald-500/15 text-emerald-500"
+                        inactiveIconClass="bg-amber-500/15 text-amber-500"
+                        icon={visibility === 'public' ? <Globe className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                        label={isEn ? 'Public Access' : 'دسترسی عمومی'}
+                        statusText={visibility === 'public' ? (isEn ? 'Public' : 'عمومی') : isEn ? 'Internal only' : 'فقط داخلی'}
+                        onToggle={handleToggleLiveVisibility}
+                      />
                     </div>
 
                     {showReactionSettings && (

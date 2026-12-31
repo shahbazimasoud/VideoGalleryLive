@@ -10,9 +10,24 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.12';
+export const APP_VERSION = '1.34.13';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.13',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'تبدیل دکمه‌های کنترل لحظه‌ای تعامل بینندگان به تاگل‌های روان به سبک iOS',
+    title_en: 'Upgrade Live Viewer Interaction Controls to iOS-Style Toggle Switches',
+    changes: [
+      'جایگزینی دکمه‌های بخش «کنترل لحظه‌ای تعامل بینندگان» در استودیوی پخش زنده با تاگل‌سوئیچ‌های زیبا و روان به سبک iOS برای کامنت، لایک، ایموجی (ری‌اکت)، نمایش در صفحه اصلی و دسترسی عمومی',
+      'نمایش آیکون رنگی، وضعیت لحظه‌ای (فعال/قطع/مخفی/فقط داخلی) و انیمیشن نرم جابه‌جایی کلید با پشتیبانی کامل از حالت روشن، تیره و راست‌به‌چپ (RTL)',
+    ],
+    changes_en: [
+      'Replaced the flat buttons in the Live Viewer Controls bar of GoLiveStudioModal with polished iOS-style toggle switches for Live Chat, Likes, Emoji Reactions, Homepage visibility, and Public Access',
+      'Added soft colored icon badges, clear state subtitles, smooth LTR switch thumb motion, and inline saving spinner with full light/dark and RTL/LTR support',
+    ],
+  },
   {
     version: '1.34.12',
     releaseDate: '2026-12-31',
