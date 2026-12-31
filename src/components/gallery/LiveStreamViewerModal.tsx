@@ -142,7 +142,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const frameDrawingRef = useRef(false);
   const hasLiveFrameRef = useRef(Boolean(initialStream?.previewImageDataUrl));
   const streamEndedRef = useRef(initialStream?.status === 'ended');
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatListRef = useRef<HTMLDivElement | null>(null);
   const viewerIdRef = useRef<string>(getOrCreateViewerId());
   const transportRef = useRef<PlaybackTransport>('connecting');
   const relaySubscribedRef = useRef(false);
@@ -905,8 +905,14 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     return () => window.clearInterval(timer);
   }, [stream]);
 
+  // Keep only the inner chat box scrolled to latest messages — never scroll the outer modal/mobile viewport
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = chatListRef.current;
+    if (!el || chatMessages.length === 0) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 140) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
   }, [chatMessages.length]);
 
   const handleToggleMute = () => {
@@ -1273,11 +1279,6 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                                 ? 'Buffering live stream for smooth playback...'
                                 : 'در حال بافر کردن پخش زنده برای پخش روان...'}
                             </div>
-                            <p className="text-[11px] text-zinc-300/80 max-w-xs">
-                              {isEn
-                                ? 'Playing with a short buffer (~2s) for smooth playback.'
-                                : 'پخش با بافر کوتاه (~۲ ثانیه) از سرور برای پخش روان و بدون قطعی'}
-                            </p>
                             <button
                               type="button"
                               onClick={requestReconnect}
@@ -1525,7 +1526,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
                 </div>
 
-                <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                <div ref={chatListRef} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
                   {!stream.allowChat ? (
                     <div className={`text-center text-xs py-12 ${mutedText}`}>
                       {isEn ? 'Chat is disabled for this broadcast.' : 'چت برای این پخش زنده غیرفعال است.'}
@@ -1559,7 +1560,6 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                       </div>
                     ))
                   )}
-                  <div ref={chatEndRef} />
                 </div>
 
                 {stream.allowChat && stream.status === 'live' && (

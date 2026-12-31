@@ -10,9 +10,24 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.7';
+export const APP_VERSION = '1.34.8';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.8',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'رفع اسکرول خودکار صفحه روی کامنت در موبایل و حذف متن توضیح بافر',
+    title_en: 'Fix Mobile Auto-Scroll Jump on Incoming Live Chat & Remove Buffering Caption',
+    changes: [
+      'حذف متن «پخش با بافر کوتاه (~۲ ثانیه) از سرور برای پخش روان و بدون قطعی» از صفحه نمایش پخش زنده',
+      'رفع مشکل اسکرول/پرش خودکار کل صفحه و پنل به سمت کامنت‌ها هنگام ارسال پیام جدید تا تصویر دوربین در موبایل و دسکتاپ همیشه در دید باقی بماند',
+    ],
+    changes_en: [
+      'Removed the helper caption about the ~2s server buffer delay from the live viewer overlay',
+      'Confined live chat auto-scroll strictly to the inner chat list container so incoming comments never scroll the page or hide the camera preview on mobile',
+    ],
+  },
   {
     version: '1.34.7',
     releaseDate: '2026-12-31',

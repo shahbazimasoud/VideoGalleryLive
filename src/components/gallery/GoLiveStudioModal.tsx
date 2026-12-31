@@ -158,7 +158,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const startRelayStreamingRef = useRef<() => void>(() => {});
   const frameIntervalRef = useRef<number | null>(null);
   const timerIntervalRef = useRef<number | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const chatListRef = useRef<HTMLDivElement | null>(null);
   const switchingDeviceRef = useRef(false);
 
   const stopAllTracks = useCallback(() => {
@@ -632,9 +632,14 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     broadcasterKeyRef.current = '';
   }, [open, stopRecordingAndPrepareDownload, clearTimersAndWs, closeAllPeerConnections, stopAllTracks]);
 
-  // Auto-scroll chat
+  // Keep only the inner chat box scrolled to latest messages — never scroll the outer modal/mobile viewport
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = chatListRef.current;
+    if (!el || chatMessages.length === 0) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 140) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
   }, [chatMessages.length]);
 
   const sendPreviewSnapshot = useCallback(() => {
@@ -1827,7 +1832,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     </span>
                     <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
                   </div>
-                  <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                  <div ref={chatListRef} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
                     {chatMessages.length === 0 ? (
                       <div className={`text-center text-xs py-10 ${mutedText}`}>
                         {isEn ? 'Waiting for viewer messages...' : 'هنوز پیامی ارسال نشده است.'}
@@ -1867,7 +1872,6 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                         </div>
                       ))
                     )}
-                    <div ref={chatEndRef} />
                   </div>
                   {allowChat ? (
                     <form
