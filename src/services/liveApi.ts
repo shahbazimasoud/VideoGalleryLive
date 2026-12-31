@@ -207,11 +207,31 @@ export function buildLiveShareUrl(streamId: string): string {
   return url.toString();
 }
 
-export function buildLiveReplayUrl(streamId: string, download = false): string {
+export type PodcastAudioDownloadFormat = 'mp3' | 'm4a' | 'ogg' | 'wav' | 'webm';
+
+export const PODCAST_DOWNLOAD_FORMATS: Array<{
+  id: PodcastAudioDownloadFormat;
+  label: string;
+  descFa: string;
+  descEn: string;
+}> = [
+  { id: 'mp3', label: 'MP3', descFa: 'سازگار با همه دستگاه‌ها', descEn: 'Universal · 192 kbps' },
+  { id: 'm4a', label: 'M4A', descFa: 'کیفیت بالا و حجم مناسب', descEn: 'AAC · 160 kbps' },
+  { id: 'ogg', label: 'OGG', descFa: 'حجم کم و شفاف', descEn: 'Vorbis · Compact' },
+  { id: 'wav', label: 'WAV', descFa: 'بدون افت کیفیت', descEn: 'Lossless PCM' },
+  { id: 'webm', label: 'WebM', descFa: 'نسخه اصلی ضبط‌شده', descEn: 'Original recording' },
+];
+
+export function buildLiveReplayUrl(
+  streamId: string,
+  download = false,
+  format?: PodcastAudioDownloadFormat
+): string {
   const qs = new URLSearchParams();
   const token = getAuthToken();
   if (token) qs.set('token', token);
   if (download) qs.set('download', '1');
+  if (format) qs.set('format', format);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   return `/api/live/public/streams/${encodeURIComponent(streamId)}/replay${suffix}`;
 }

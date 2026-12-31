@@ -40,6 +40,11 @@ import {
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
 import { FloatingReactionItem, FloatingReactionsOverlay } from './LiveReactions';
+import {
+  AudioDownloadFormatMenu,
+  CircularPodcastVisualizer,
+  PodcastAudioReplayPlayer,
+} from '../podcasts/PodcastAudioVisuals';
 
 interface LiveStreamViewerModalProps {
   streamId: string;
@@ -1267,6 +1272,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     ? 'w-full max-w-7xl mx-auto flex-1 flex flex-col p-3 sm:p-5 gap-4'
     : `relative z-10 w-full max-w-6xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[95vh] ${panelBg}`;
 
+  const isPodcast = stream?.streamKind === 'podcast';
   const isEndedWithReplay = stream?.status === 'ended' && Boolean(stream.hasRecording);
   const replayUrl = isEndedWithReplay && stream ? buildLiveReplayUrl(stream.id) : '';
   const replayDownloadUrl = isEndedWithReplay && stream ? buildLiveReplayUrl(stream.id, true) : '';
@@ -1298,13 +1304,25 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold text-white shrink-0 ${
-                stream?.status === 'live' ? 'bg-rose-600' : 'bg-zinc-600'
+                stream?.status === 'live'
+                  ? isPodcast
+                    ? 'bg-violet-600'
+                    : 'bg-rose-600'
+                  : 'bg-zinc-600'
               }`}
             >
-              <Radio className={`w-3.5 h-3.5 ${stream?.status === 'live' ? 'animate-pulse' : ''}`} />
+              {isPodcast ? (
+                <Headphones className={`w-3.5 h-3.5 ${stream?.status === 'live' ? 'animate-pulse' : ''}`} />
+              ) : (
+                <Radio className={`w-3.5 h-3.5 ${stream?.status === 'live' ? 'animate-pulse' : ''}`} />
+              )}
               <span>
                 {stream?.status === 'live'
-                  ? isEn
+                  ? isPodcast
+                    ? isEn
+                      ? 'LIVE AUDIO'
+                      : 'صوت زنده'
+                    : isEn
                     ? 'LIVE'
                     : 'زنده'
                   : isEn
@@ -1313,18 +1331,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
               </span>
             </span>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-bold truncate flex items-center gap-2">
-                {stream?.streamKind === 'podcast' && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-600/20 text-violet-400 text-[10px] font-bold shrink-0">
-                    <Headphones className="w-3 h-3" />
-                    <span>{isEn ? 'Podcast Live' : 'پادکست زنده'}</span>
-                  </span>
-                )}
-                <span className="truncate">{stream?.title || (isEn ? 'Live Broadcast' : 'پخش زنده')}</span>
+              <h2 className="text-sm sm:text-base font-bold truncate">
+                {stream?.title || (isPodcast ? (isEn ? 'Live Podcast' : 'پادکست زنده') : isEn ? 'Live Broadcast' : 'پخش زنده')}
               </h2>
               {stream && (
                 <p className={`text-[11px] truncate ${mutedText}`}>
-                  {stream.categoryName} · {stream.hostFullName}
+                  {isPodcast ? (isEn ? 'Podcast Audio' : 'پادکست صوتی') : isEn ? 'Video Live' : 'پخش زنده ویدیویی'}
+                  {' · '}
+                  {stream.categoryName}
+                  {' · '}
+                  {stream.hostFullName}
                 </p>
               )}
             </div>
@@ -1371,7 +1387,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   ref={playerContainerRef}
                   className={
                     pseudoFullscreen
-                      ? 'live-player-ui fixed inset-0 z-[12000] bg-black flex items-center justify-center'
+                      ? `${isPodcast ? 'podcast-stage-ui' : 'live-player-ui'} fixed inset-0 z-[12000] bg-[#0b0d17] flex items-center justify-center`
+                      : isPodcast
+                      ? 'podcast-stage-ui relative min-h-[380px] sm:min-h-[420px] rounded-3xl overflow-hidden bg-[#0e0c1d] border border-violet-500/25 shadow-xl'
                       : 'live-player-ui relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10'
                   }
                 >
@@ -1423,34 +1441,17 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     }`}
                   />
 
-                  {/* Layer 4: Recorded Replay Player (audio stage for podcasts, video for video streams) */}
-                  {isEndedWithReplay && stream.streamKind === 'podcast' ? (
-                    <div className="relative z-[5] w-full h-full flex flex-col items-center justify-between p-6 text-white bg-gradient-to-br from-violet-950 via-[#151226] to-slate-950">
-                      {stream.previewImageDataUrl && (
-                        <img
-                          src={stream.previewImageDataUrl}
-                          alt=""
-                          className="absolute inset-0 w-full h-full object-cover opacity-25 blur-md pointer-events-none"
-                        />
-                      )}
-                      <div className="relative z-10 flex-1 flex flex-col items-center justify-center gap-3 text-center">
-                        <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl border border-violet-400/50 bg-violet-600/30 overflow-hidden shadow-2xl flex items-center justify-center">
-                          {stream.previewImageDataUrl ? (
-                            <img src={stream.previewImageDataUrl} alt={stream.title} className="w-full h-full object-cover" />
-                          ) : (
-                            <Headphones className="w-10 h-10 text-violet-200" />
-                          )}
-                        </div>
-                        <div className="text-sm sm:text-base font-bold line-clamp-1">{stream.title}</div>
-                        <div className="text-[11px] text-violet-200/80">
-                          {isEn ? 'Recorded Podcast Broadcast Replay' : 'بازپخش فایل صوتی ضبط‌شده'}
-                        </div>
-                      </div>
-                      <audio
+                  {/* Layer 4: Recorded Replay Player (interactive circular audio player for podcasts, video for video streams) */}
+                  {isEndedWithReplay && isPodcast ? (
+                    <div className="relative z-[5] w-full h-full">
+                      <PodcastAudioReplayPlayer
+                        streamId={stream.id}
                         src={replayUrl}
-                        controls
-                        preload="metadata"
-                        className="relative z-10 w-full max-w-xl"
+                        title={stream.title}
+                        subtitle={`${stream.categoryName} · ${stream.hostFullName}`}
+                        coverUrl={stream.previewImageDataUrl}
+                        fallbackDurationSeconds={stream.durationSeconds}
+                        isEn={isEn}
                       />
                     </div>
                   ) : isEndedWithReplay ? (
@@ -1465,43 +1466,41 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     />
                   ) : null}
 
-                  {/* Podcast Live Audio Stage Overlay (sits above hidden MSE/WebRTC audio element) */}
-                  {stream.streamKind === 'podcast' && stream.status === 'live' && isShowingLiveFeed && (
-                    <div className="absolute inset-0 z-[4] pointer-events-none flex flex-col items-center justify-center p-6 text-white bg-gradient-to-br from-violet-950 via-[#151226] to-slate-950">
+                  {/* Podcast Live Audio Stage Overlay (animated circular dial + radial equalizer above hidden MSE/WebRTC audio element) */}
+                  {isPodcast && stream.status === 'live' && isShowingLiveFeed && (
+                    <div className="podcast-stage-ui absolute inset-0 z-[4] pointer-events-none flex flex-col items-center justify-center p-6 pb-14 text-white bg-gradient-to-br from-[#1f1340] via-[#131026] to-[#090b14]">
                       {stream.previewImageDataUrl && (
                         <img
                           src={stream.previewImageDataUrl}
                           alt=""
-                          className="absolute inset-0 w-full h-full object-cover opacity-30 blur-md"
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover opacity-20 blur-2xl scale-110"
                         />
                       )}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-24 -end-20 w-72 h-72 rounded-full bg-violet-600/20 blur-3xl"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -bottom-24 -start-20 w-64 h-64 rounded-full bg-fuchsia-600/15 blur-3xl"
+                      />
                       <div className="relative z-10 flex flex-col items-center gap-4 text-center">
-                        <div className="relative">
-                          <span className="absolute inset-0 rounded-full bg-violet-500/35 animate-ping" />
-                          <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-full border-2 border-violet-300/70 bg-violet-600/35 overflow-hidden shadow-2xl flex items-center justify-center">
-                            {stream.previewImageDataUrl ? (
-                              <img src={stream.previewImageDataUrl} alt={stream.title} className="w-full h-full object-cover" />
-                            ) : (
-                              <Mic className="w-11 h-11 text-white" />
-                            )}
-                          </div>
-                        </div>
+                        <CircularPodcastVisualizer
+                          title={stream.title}
+                          coverUrl={stream.previewImageDataUrl}
+                          mode="live"
+                          isActive={broadcasterOnline}
+                          sizePx={220}
+                        />
                         <div className="space-y-1 max-w-md">
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-600/90 text-white text-[10px] font-bold">
-                            <Headphones className="w-3 h-3" />
-                            <span>{isEn ? 'LIVE AUDIO PODCAST' : 'پخش زنده صوتی پادکست'}</span>
+                          <div className="text-[11px] font-medium text-violet-200/85">
+                            {isEn ? 'Live Audio Podcast' : 'پخش زنده صوتی پادکست'}
                           </div>
-                          <h3 className="text-sm sm:text-base font-extrabold line-clamp-1">{stream.title}</h3>
-                          <p className="text-[11px] text-violet-200/85">{stream.hostFullName}</p>
-                        </div>
-                        <div className="flex items-end gap-1 h-7" aria-hidden="true">
-                          {[0.45, 0.9, 0.6, 1, 0.5, 0.85, 0.4, 0.95, 0.55].map((h, idx) => (
-                            <span
-                              key={idx}
-                              className="w-1.5 rounded-full bg-gradient-to-t from-violet-500 to-fuchsia-300 animate-pulse"
-                              style={{ height: `${Math.round(h * 100)}%`, animationDelay: `${idx * 110}ms` }}
-                            />
-                          ))}
+                          <h3 className="text-base sm:text-lg font-extrabold line-clamp-1">{stream.title}</h3>
+                          <p className="text-xs text-violet-100/70">
+                            {stream.hostFullName} · {stream.categoryName}
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1558,9 +1557,13 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                           </>
                         ) : (
                           <>
-                            <Loader2 className="w-8 h-8 animate-spin text-rose-500" />
+                            <Loader2 className={`w-8 h-8 animate-spin ${isPodcast ? 'text-violet-400' : 'text-rose-500'}`} />
                             <div className="text-xs sm:text-sm font-semibold">
-                              {isEn
+                              {isPodcast
+                                ? isEn
+                                  ? 'Buffering live audio stream...'
+                                  : 'در حال بافر کردن پخش زنده صوتی...'
+                                : isEn
                                 ? 'Buffering live stream for smooth playback...'
                                 : 'در حال بافر کردن پخش زنده برای پخش روان...'}
                             </div>
@@ -1578,18 +1581,18 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     </div>
                   )}
 
-                  {/* Recorded Replay Top Badge */}
-                  {isEndedWithReplay && !inAnyFullscreen && (
+                  {/* Recorded Replay Top Badge (video replays only; podcast player has its own header) */}
+                  {isEndedWithReplay && !isPodcast && !inAnyFullscreen && (
                     <div className="absolute top-3 start-3 z-[7] pointer-events-none">
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-600/90 text-white text-[10px] font-bold shadow">
                         <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                        <span>{isEn ? 'Recorded Replay' : 'بازپخش ویدیوی ضبط‌شده'}</span>
+                        <span>{isEn ? 'Recorded Video Replay' : 'بازپخش ویدیوی ضبط‌شده'}</span>
                       </span>
                     </div>
                   )}
 
-                  {/* Replay Fullscreen Button (always accessible on recorded video) */}
-                  {isEndedWithReplay && !inAnyFullscreen && (
+                  {/* Replay Fullscreen Button (video replays only) */}
+                  {isEndedWithReplay && !isPodcast && !inAnyFullscreen && (
                     <button
                       type="button"
                       onClick={handleFullscreen}
@@ -1632,9 +1635,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   {stream.status === 'live' && (
                     <div className="absolute bottom-0 inset-x-0 z-[6] px-3 py-2 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between gap-2 text-white">
                       <div className="flex items-center gap-2 text-xs tabular-nums">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 font-bold text-[10px]">
+                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-bold text-[10px] ${isPodcast ? 'bg-violet-600' : 'bg-rose-600'}`}>
                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                          <span>LIVE</span>
+                          <span>{isPodcast ? (isEn ? 'ON AIR' : 'زنده') : 'LIVE'}</span>
                         </span>
                         <span>{formatLiveDuration(elapsedSeconds)}</span>
                         <span className="inline-flex items-center gap-1 text-white/85">
@@ -1749,16 +1752,24 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {isEndedWithReplay && (
-                        <a
-                          href={replayDownloadUrl}
-                          download={`live-${stream.id}.${stream.recordingMime?.toLowerCase().includes('mp4') ? 'mp4' : 'webm'}`}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600/15 hover:bg-emerald-600 text-emerald-500 hover:text-white text-xs font-bold transition"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>{isEn ? 'Download Replay' : 'دانلود ویدیو'}</span>
-                        </a>
-                      )}
+                      {isEndedWithReplay &&
+                        (isPodcast ? (
+                          <AudioDownloadFormatMenu
+                            streamId={stream.id}
+                            isEn={isEn}
+                            isLightMode={isLightMode}
+                            recordingMime={stream.recordingMime}
+                          />
+                        ) : (
+                          <a
+                            href={replayDownloadUrl}
+                            download={`live-${stream.id}.${stream.recordingMime?.toLowerCase().includes('mp4') ? 'mp4' : 'webm'}`}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-600/15 hover:bg-emerald-600 text-emerald-500 hover:text-white text-xs font-bold transition"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>{isEn ? 'Download Video' : 'دانلود ویدیو'}</span>
+                          </a>
+                        ))}
                       {stream.allowLikes && stream.status === 'live' && (
                         <button
                           type="button"
@@ -1807,7 +1818,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5">
-                    <MessageSquare className="w-4 h-4 text-rose-500" />
+                    <MessageSquare className={`w-4 h-4 ${isPodcast ? 'text-violet-500' : 'text-rose-500'}`} />
                     <span>{isEn ? 'Live Chat' : 'چت زنده'}</span>
                   </span>
                   <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
@@ -1828,7 +1839,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                         <span
                           className={`font-bold me-1.5 ${
                             msg.isHost
-                              ? 'text-rose-500'
+                              ? isPodcast
+                                ? 'text-violet-500'
+                                : 'text-rose-500'
                               : isLightMode
                               ? 'text-slate-900'
                               : 'text-zinc-100'
@@ -1836,7 +1849,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                         >
                           {msg.senderName}
                           {msg.isHost && (
-                            <span className="ms-1 px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold">
+                            <span
+                              className={`ms-1 px-1.5 py-0.5 rounded text-white text-[9px] font-bold ${
+                                isPodcast ? 'bg-violet-600' : 'bg-rose-600'
+                              }`}
+                            >
                               {isEn ? 'HOST' : 'میزبان'}
                             </span>
                           )}

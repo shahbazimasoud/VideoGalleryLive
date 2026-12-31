@@ -49,6 +49,10 @@ import {
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
 import { FloatingReactionItem, FloatingReactionsOverlay, ReactionPicker } from '../gallery/LiveReactions';
+import {
+  AudioDownloadFormatMenu,
+  PodcastAudioReplayPlayer,
+} from './PodcastAudioVisuals';
 
 interface GoLivePodcastStudioModalProps {
   open: boolean;
@@ -1378,17 +1382,45 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                   <div className={`text-[10px] ${mutedText}`}>{isEn ? 'Likes' : 'لایک'}</div>
                 </div>
               </div>
-              {localRecordingUrl && (
-                <div className="space-y-2 pt-2">
-                  <audio src={localRecordingUrl} controls className="w-full" />
-                  <a
-                    href={localRecordingUrl}
-                    download={`podcast-live-${activeStream?.id || 'recording'}.${recordingExt}`}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>{isEn ? 'Download Audio Recording' : 'دانلود فایل صوتی ضبط‌شده'}</span>
-                  </a>
+              {(localRecordingUrl || activeStream?.hasRecording) && (
+                <div className="space-y-3 pt-2">
+                  {localRecordingUrl && (
+                    <div className="rounded-3xl overflow-hidden border border-violet-500/25 shadow-lg">
+                      <PodcastAudioReplayPlayer
+                        streamId={activeStream?.id || 'local'}
+                        src={localRecordingUrl}
+                        title={activeStream?.title || (isEn ? 'Live Podcast Recording' : 'ضبط پخش زنده پادکست')}
+                        subtitle={activeStream?.categoryName}
+                        coverUrl={activeStream?.previewImageDataUrl}
+                        fallbackDurationSeconds={activeStream?.durationSeconds || elapsedSeconds}
+                        isEn={isEn}
+                      />
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {activeStream?.id && activeStream?.hasRecording && (
+                      <AudioDownloadFormatMenu
+                        streamId={activeStream.id}
+                        isEn={isEn}
+                        isLightMode={isLightMode}
+                        recordingMime={activeStream.recordingMime}
+                      />
+                    )}
+                    {localRecordingUrl && (
+                      <a
+                        href={localRecordingUrl}
+                        download={`podcast-live-${activeStream?.id || 'recording'}.${recordingExt}`}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600/15 hover:bg-emerald-600 text-emerald-500 hover:text-white border border-emerald-500/30 text-xs font-bold transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>
+                          {isEn
+                            ? `Download Original (${recordingExt.toUpperCase()})`
+                            : `دانلود فایل اصلی (${recordingExt.toUpperCase()})`}
+                        </span>
+                      </a>
+                    )}
+                  </div>
                 </div>
               )}
               <div>

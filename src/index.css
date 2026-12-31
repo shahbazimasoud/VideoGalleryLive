@@ -889,11 +889,11 @@
 }
 
 /* Light Theme Text Contrast Fixes (low specificity so badges, CTAs, and hardware widgets always win cleanly) */
-.theme-light :where(h1, h2, h3, h4, h5, h6, .text-white, .text-slate-100):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .live-player-ui, .live-player-ui *, .podcast-orb-ui, .podcast-orb-ui *, .vg-wave-loader-ui, .vg-wave-loader-ui *)) {
+.theme-light :where(h1, h2, h3, h4, h5, h6, .text-white, .text-slate-100):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .live-player-ui, .live-player-ui *, .podcast-orb-ui, .podcast-orb-ui *, .podcast-stage-ui, .podcast-stage-ui *, .vg-wave-loader-ui, .vg-wave-loader-ui *)) {
   color: #0f172a !important;
 }
 
-.theme-light :where(p, span, label):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .live-player-ui, .live-player-ui *, .podcast-orb-ui, .podcast-orb-ui *)) {
+.theme-light :where(p, span, label):not(:where(.xterm *, .cisco-terminal-screen *, .xterm-terminal-container *, .rack-cabinet-dark *, .tower-cabinet-dark *, .switch-faceplate-chassis *, .dark-terminal-box, .dark-terminal-box *, .cinema-player-ui, .cinema-player-ui *, .live-player-ui, .live-player-ui *, .podcast-orb-ui, .podcast-orb-ui *, .podcast-stage-ui, .podcast-stage-ui *)) {
   color: #334155 !important;
 }
 
@@ -4108,4 +4108,107 @@ input[type="range"].vg-volume-slider:focus-visible::-moz-range-thumb {
   will-change: transform, opacity;
 }
 
+/* =========================================================================
+   Circular Live Podcast Visualizer & Orbital Audio Slider Animations
+   ========================================================================= */
+@keyframes podcastLiveOrbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
 
+@keyframes podcastLiveWaveExpand {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.65;
+  }
+  70% {
+    opacity: 0.16;
+  }
+  100% {
+    transform: scale(1.26);
+    opacity: 0;
+  }
+}
+
+@keyframes podcastLiveRadialEq {
+  0%, 100% {
+    transform: scaleY(0.32);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes podcastLiveDiscFloat {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.028);
+  }
+}
+
+.podcast-live-orbit {
+  animation: podcastLiveOrbit 7s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.podcast-live-orbit-slow {
+  animation: podcastLiveOrbit 18s linear infinite;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.podcast-live-orbit-rev {
+  animation: podcastLiveOrbit 14s linear infinite reverse;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.podcast-live-wave-ring {
+  animation: podcastLiveWaveExpand 3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.podcast-live-wave-ring-delay {
+  animation: podcastLiveWaveExpand 3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation-delay: 1.5s;
+  will-change: transform, opacity;
+}
+
+.podcast-live-eq-bar {
+  transform-origin: 50% 100%;
+  animation: podcastLiveRadialEq var(--eq-dur, 1.1s) ease-in-out infinite;
+  animation-delay: var(--eq-delay, 0ms);
+  will-change: transform, opacity;
+}
+
+.podcast-live-disc-breath {
+  animation: podcastLiveDiscFloat 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .podcast-live-orbit,
+  .podcast-live-orbit-slow,
+  .podcast-live-orbit-rev,
+  .podcast-live-wave-ring,
+  .podcast-live-wave-ring-delay,
+  .podcast-live-eq-bar,
+  .podcast-live-disc-breath {
+    animation: none !important;
+  }
+}
+
+.podcast-stage-ui .text-white,
+.theme-light .podcast-stage-ui .text-white,
+.theme-light .podcast-stage-ui .text-white span {
+  color: #ffffff !important;
+}

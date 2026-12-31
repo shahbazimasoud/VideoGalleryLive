@@ -991,9 +991,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                               )}
                               {stream.hasRecording && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-semibold text-[10px] tabular-nums">
-                                  <Film className="w-3 h-3" />
+                                  {isPodcast ? <Headphones className="w-3 h-3" /> : <Film className="w-3 h-3" />}
                                   <span>
-                                    {isEn ? 'Recorded' : 'ضبط‌شده'}
+                                    {isPodcast
+                                      ? isEn ? 'Audio Recorded' : 'صوت ضبط‌شده'
+                                      : isEn ? 'Recorded' : 'ضبط‌شده'}
                                     {stream.recordingSizeBytes ? ` · ${formatFileSize(stream.recordingSizeBytes)}` : ''}
                                   </span>
                                 </span>
@@ -1391,7 +1393,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               <span>{isEn ? 'End Live Broadcast?' : 'پایان دادن به پخش زنده؟'}</span>
             </div>
             <p className={`text-xs leading-relaxed ${mutedCls}`}>
-              {isEn
+              {isPodcast
+                ? isEn
+                  ? `Are you sure you want to stop "${endingStream.title}" for all listeners?`
+                  : `آیا مطمئن هستید که می‌خواهید پخش زنده صوتی «${endingStream.title}» را برای همه شنوندگان متوقف کنید؟`
+                : isEn
                 ? `Are you sure you want to stop "${endingStream.title}" for all viewers?`
                 : `آیا مطمئن هستید که می‌خواهید پخش زنده «${endingStream.title}» را برای همه بینندگان متوقف کنید؟`}
             </p>
@@ -1452,7 +1458,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               <span>{isEn ? 'End Selected Live Broadcasts?' : 'پایان دادن به پخش‌های زنده انتخاب‌شده؟'}</span>
             </div>
             <p className={`text-xs leading-relaxed ${mutedCls}`}>
-              {isEn
+              {isPodcast
+                ? isEn
+                  ? `Are you sure you want to stop ${selectedLiveCount} active live podcast(s) for all listeners?`
+                  : `آیا مطمئن هستید که می‌خواهید ${selectedLiveCount.toLocaleString('fa-IR')} پخش زنده پادکست فعال را برای همه شنوندگان متوقف کنید؟`
+                : isEn
                 ? `Are you sure you want to stop ${selectedLiveCount} active live broadcast(s) for all viewers?`
                 : `آیا مطمئن هستید که می‌خواهید ${selectedLiveCount.toLocaleString('fa-IR')} پخش زنده فعال را برای همه بینندگان متوقف کنید؟`}
             </p>

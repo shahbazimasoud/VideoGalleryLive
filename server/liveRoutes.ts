@@ -1,4 +1,7 @@
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { spawn } from 'child_process';
 import { Router, Request, Response } from 'express';
 import { verifyToken } from './auth';
 import { findUserById, findUserByUsername, getEffectivePolicyForUser, addAuditLog } from './db';
@@ -437,7 +440,80 @@ liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) =
   }
 });
 
-// Stream saved replay video of a live broadcast with HTTP Range seeking support
+// Stream saved replay media (audio/video) of a live broadcast with HTTP Range seeking and audio format conversion
+const AUDIO_FORMAT_MAP: Record<
+  string,
+  { ext: string; mime: string; ffmpegArgs: string[] }
+> = {
+  mp3: {
+    ext: 'mp3',
+    mime: 'audio/mpeg',
+    ffmpegArgs: ['-vn', '-codec:a', 'libmp3lame', '-b:a', '192k', '-ar', '44100', '-ac', '2'],
+  },
+  m4a: {
+    ext: 'm4a',
+    mime: 'audio/mp4',
+    ffmpegArgs: ['-vn', '-codec:a', 'aac', '-b:a', '160k', '-ar', '44100', '-movflags', '+faststart'],
+  },
+  ogg: {
+    ext: 'ogg',
+    mime: 'audio/ogg',
+    ffmpegArgs: ['-vn', '-codec:a', 'libvorbis', '-q:a', '5'],
+  },
+  wav: {
+    ext: 'wav',
+    mime: 'audio/wav',
+    ffmpegArgs: ['-vn', '-codec:a', 'pcm_s16le', '-ar', '44100'],
+  },
+};
+
+const PODCAST_CONVERT_CACHE_DIR = path.join(os.tmpdir(), 'vg-podcast-live-cache');
+
+function transcodePodcastAudio(
+  srcPath: string,
+  outPath: string,
+  ffmpegArgs: string[]
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tmpOut = `${outPath}.${process.pid}.${Date.now()}.tmp`;
+    const args = ['-y', '-i', srcPath, ...ffmpegArgs, tmpOut];
+    const proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {}
+      reject(new Error('Audio conversion timed out'));
+    }, 90000);
+    proc.stderr?.on('data', (chunk) => {
+      if (stderr.length < 2000) stderr += chunk.toString();
+    });
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      try {
+        if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+      } catch {}
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && fs.existsSync(tmpOut)) {
+        try {
+          fs.renameSync(tmpOut, outPath);
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      } else {
+        try {
+          if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+        } catch {}
+        reject(new Error(stderr || `ffmpeg exited with code ${code}`));
+      }
+    });
+  });
+}
+
 liveRouter.get('/live/public/streams/:id/replay', async (req: Request, res: Response) => {
   try {
     const actor = await resolveOptionalActor(req);
@@ -446,28 +522,83 @@ liveRouter.get('/live/public/streams/:id/replay', async (req: Request, res: Resp
     if (!record) {
       return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
     }
+    const isPodcast = record.streamKind === 'podcast';
+    const mediaLabel = isPodcast ? 'فایل صوتی' : 'فایل ویدیویی';
     if (record.visibility === 'internal' && !actor) {
-      return res.status(401).json({ success: false, error: 'برای مشاهده این ویدیو باید وارد شوید.' });
+      return res.status(401).json({
+        success: false,
+        error: isPodcast
+          ? 'برای شنیدن این پخش زنده صوتی باید وارد شوید.'
+          : 'برای مشاهده این ویدیو باید وارد شوید.',
+      });
     }
     if (!record.hasRecording || !record.recordingFileName) {
-      return res.status(404).json({ success: false, error: 'فایل ویدیویی برای این پخش ذخیره نشده است.' });
+      return res.status(404).json({
+        success: false,
+        error: `${mediaLabel} برای این پخش ذخیره نشده است.`,
+      });
     }
     const filePath = getSafeRecordingPath(record.recordingFileName);
     if (!filePath || !fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, error: 'فایل ویدیو روی سرور یافت نشد.' });
+      return res.status(404).json({
+        success: false,
+        error: `${mediaLabel} روی سرور یافت نشد.`,
+      });
     }
-    const stat = fs.statSync(filePath);
+    const origStat = fs.statSync(filePath);
+    if (origStat.size <= 0) {
+      return res.status(404).json({ success: false, error: `${mediaLabel} خالی است.` });
+    }
+
+    let servePath = filePath;
+    let contentType =
+      record.recordingMime ||
+      (isPodcast
+        ? filePath.endsWith('.mp4')
+          ? 'audio/mp4'
+          : 'audio/webm'
+        : filePath.endsWith('.mp4')
+        ? 'video/mp4'
+        : 'video/webm');
+    let ext = filePath.endsWith('.mp4') ? (isPodcast ? 'm4a' : 'mp4') : 'webm';
+
+    const requestedFormat = String(req.query.format || '').trim().toLowerCase();
+    if (isPodcast && requestedFormat && requestedFormat !== 'original' && requestedFormat !== 'webm') {
+      const targetSpec = AUDIO_FORMAT_MAP[requestedFormat];
+      if (!targetSpec) {
+        return res.status(400).json({ success: false, error: 'فرمت صوتی درخواستی نامعتبر است.' });
+      }
+      if (requestedFormat === 'm4a' && filePath.endsWith('.mp4')) {
+        ext = 'm4a';
+        contentType = 'audio/mp4';
+      } else {
+        fs.mkdirSync(PODCAST_CONVERT_CACHE_DIR, { recursive: true });
+        const safeId = streamId.replace(/[^A-Za-z0-9_-]/g, '');
+        const cachedPath = path.join(
+          PODCAST_CONVERT_CACHE_DIR,
+          `${safeId}-${Math.floor(origStat.mtimeMs)}.${targetSpec.ext}`
+        );
+        if (!fs.existsSync(cachedPath) || fs.statSync(cachedPath).size === 0) {
+          await transcodePodcastAudio(filePath, cachedPath, targetSpec.ffmpegArgs);
+        }
+        servePath = cachedPath;
+        contentType = targetSpec.mime;
+        ext = targetSpec.ext;
+      }
+    }
+
+    const stat = fs.statSync(servePath);
     const fileSize = stat.size;
     if (fileSize <= 0) {
-      return res.status(404).json({ success: false, error: 'فایل ویدیو خالی است.' });
+      return res.status(404).json({ success: false, error: `${mediaLabel} خالی است.` });
     }
-    const contentType = record.recordingMime || (filePath.endsWith('.mp4') ? 'video/mp4' : 'video/webm');
-    const ext = filePath.endsWith('.mp4') ? 'mp4' : 'webm';
+
     res.setHeader('Content-Type', contentType);
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'private, max-age=300');
     if (req.query.download === '1') {
-      res.setHeader('Content-Disposition', `attachment; filename="${streamId}.${ext}"`);
+      const prefix = isPodcast ? 'podcast-live' : 'live';
+      res.setHeader('Content-Disposition', `attachment; filename="${prefix}-${streamId}.${ext}"`);
     }
 
     const range = req.headers.range;
@@ -481,7 +612,7 @@ liveRouter.get('/live/public/streams/:id/replay', async (req: Request, res: Resp
           res.status(206);
           res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
           res.setHeader('Content-Length', chunkSize);
-          fs.createReadStream(filePath, { start, end }).pipe(res);
+          fs.createReadStream(servePath, { start, end }).pipe(res);
           return;
         }
       }
@@ -492,9 +623,12 @@ liveRouter.get('/live/public/streams/:id/replay', async (req: Request, res: Resp
     }
 
     res.setHeader('Content-Length', fileSize);
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(servePath).pipe(res);
   } catch (err: any) {
-    return res.status(500).json({ success: false, error: err?.message || 'خطا در پخش ویدیوی ذخیره‌شده' });
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'خطا در آماده‌سازی یا پخش فایل ذخیره‌شده',
+    });
   }
 });
 
