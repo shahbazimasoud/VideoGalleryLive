@@ -6,11 +6,18 @@ import type { WebSocket } from 'ws';
 export type LiveStreamStatus = 'live' | 'ended';
 export type LiveStreamVisibility = 'public' | 'internal';
 
+export const DEFAULT_LIVE_REACTIONS: string[] = ['❤️', '👍', '🔥', '👏', '😂', '😮'];
+
+export const PRESET_LIVE_REACTIONS: string[] = [
+  '❤️', '👍', '🔥', '👏', '😂', '😮', '🎉', '😍', '🙌', '💯', '🤩', '🤔', '🙏', '😢', '👌', '🚀',
+];
+
 export interface LiveChatMessage {
   id: string;
   streamId: string;
   senderName: string;
   senderUserId?: string | null;
+  ipAddress?: string | null;
   isHost: boolean;
   text: string;
   createdAt: string;
@@ -24,12 +31,15 @@ export interface LiveStreamRecord {
   categoryName: string;
   categoryColor?: string;
   visibility: LiveStreamVisibility;
+  showOnHome: boolean;
   status: LiveStreamStatus;
   hostUserId: string;
   hostUsername: string;
   hostFullName: string;
   allowChat: boolean;
   allowLikes: boolean;
+  allowReactions: boolean;
+  allowedReactions: string[];
   qualityPreset: '720p' | '480p' | '360p';
   deviceType: 'mobile' | 'desktop' | 'unknown';
   startedAt: string;
@@ -51,12 +61,15 @@ export interface LiveStreamPublicDto {
   categoryName: string;
   categoryColor?: string;
   visibility: LiveStreamVisibility;
+  showOnHome: boolean;
   status: LiveStreamStatus;
   hostUserId: string;
   hostUsername: string;
   hostFullName: string;
   allowChat: boolean;
   allowLikes: boolean;
+  allowReactions: boolean;
+  allowedReactions: string[];
   qualityPreset: '720p' | '480p' | '360p';
   deviceType: 'mobile' | 'desktop' | 'unknown';
   startedAt: string;
@@ -66,6 +79,7 @@ export interface LiveStreamPublicDto {
   viewerCount: number;
   totalViews: number;
   likesCount: number;
+  commentsCount: number;
   broadcasterOnline: boolean;
   previewImageDataUrl: string | null;
 }
@@ -75,11 +89,14 @@ export interface ViewerSession {
   ws: WebSocket;
   displayName: string;
   userId: string | null;
+  ipAddress: string;
   isAuthenticated: boolean;
   joinedAt: number;
   lastChatAt: number;
   lastLikeAt: number;
+  lastReactionAt: number;
   relaySubscribed?: boolean;
+  mseActive?: boolean;
 }
 
 export interface ActiveRoomRuntime {
@@ -91,7 +108,10 @@ export interface ActiveRoomRuntime {
   relayMime: string | null;
   relayInitChunk: string | null;
   relayRecentChunks: string[];
+  relayInitBuffer: Buffer | null;
+  relayRecentBuffers: Buffer[];
   latestLiveFrame: string | null;
+  latestLiveFrameBuffer: Buffer | null;
   viewers: Map<string, ViewerSession>;
   seenViewerIds: Set<string>;
 }
@@ -99,7 +119,7 @@ export interface ActiveRoomRuntime {
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'live_streams.json');
 const MAX_PERSISTED_STREAMS = 100;
-const MAX_CHAT_HISTORY = 200;
+const MAX_CHAT_HISTORY = 500;
 const MAX_PREVIEW_BYTES = 260_000;
 
 const streamsMap = new Map<string, LiveStreamRecord>();
@@ -118,6 +138,38 @@ export function sanitizePlainText(input: unknown, maxLen: number): string {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .trim()
     .slice(0, maxLen);
+}
+
+export function sanitizeAllowedReactions(input: unknown): string[] {
+  if (!Array.isArray(input)) return [...DEFAULT_LIVE_REACTIONS];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of input) {
+    if (typeof raw !== 'string') continue;
+    const cleaned = raw
+      .replace(/[\u0000-\u001F\u007F<>\"'`\\]/g, '')
+      .trim();
+    if (!cleaned || cleaned.length > 16) continue;
+    if (seen.has(cleaned)) continue;
+    // Reject plain ASCII alphanumeric words so reactions stay emoji/symbols
+    if (/^[A-Za-z0-9\s]+$/.test(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+    if (out.length >= 12) break;
+  }
+  return out.length > 0 ? out : [...DEFAULT_LIVE_REACTIONS];
+}
+
+export function toPublicChatMessage(msg: LiveChatMessage): Omit<LiveChatMessage, 'ipAddress'> {
+  return {
+    id: msg.id,
+    streamId: msg.streamId,
+    senderName: msg.senderName,
+    senderUserId: msg.senderUserId ?? null,
+    isHost: msg.isHost,
+    text: msg.text,
+    createdAt: msg.createdAt,
+  };
 }
 
 export function validatePreviewFrameDataUrl(raw: unknown): string | null {
@@ -167,7 +219,6 @@ export function initLiveStreams(): void {
       let changed = false;
       for (const item of list) {
         if (!item || typeof item.id !== 'string') continue;
-        // Any stream left "live" before a server restart has no active broadcaster socket.
         if (item.status === 'live') {
           const startedMs = new Date(item.startedAt || nowIso).getTime();
           item.status = 'ended';
@@ -180,6 +231,9 @@ export function initLiveStreams(): void {
         }
         streamsMap.set(item.id, {
           ...item,
+          showOnHome: item.showOnHome !== false,
+          allowReactions: item.allowReactions !== false,
+          allowedReactions: sanitizeAllowedReactions(item.allowedReactions),
           chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
           previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
         });
@@ -205,7 +259,10 @@ export function getOrCreateRoom(streamId: string): ActiveRoomRuntime {
       relayMime: null,
       relayInitChunk: null,
       relayRecentChunks: [],
+      relayInitBuffer: null,
+      relayRecentBuffers: [],
       latestLiveFrame: null,
+      latestLiveFrameBuffer: null,
       viewers: new Map(),
       seenViewerIds: new Set(),
     };
@@ -241,12 +298,15 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     categoryName: record.categoryName,
     categoryColor: record.categoryColor,
     visibility: record.visibility,
+    showOnHome: record.showOnHome !== false,
     status: record.status,
     hostUserId: record.hostUserId,
     hostUsername: record.hostUsername,
     hostFullName: record.hostFullName,
     allowChat: record.allowChat,
     allowLikes: record.allowLikes,
+    allowReactions: record.allowReactions !== false,
+    allowedReactions: sanitizeAllowedReactions(record.allowedReactions),
     qualityPreset: record.qualityPreset,
     deviceType: record.deviceType,
     startedAt: record.startedAt,
@@ -256,6 +316,7 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     viewerCount,
     totalViews: record.totalViews,
     likesCount: record.likesCount,
+    commentsCount: Array.isArray(record.chatMessages) ? record.chatMessages.length : 0,
     broadcasterOnline,
     previewImageDataUrl: record.previewImageDataUrl,
   };
@@ -263,21 +324,23 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
 
 export function listStreams(options: {
   includeInternal: boolean;
+  includeHiddenFromHome?: boolean;
   status?: 'live' | 'ended' | 'all';
   categoryId?: string;
 }): LiveStreamPublicDto[] {
   const statusFilter = options.status || 'all';
   const catFilter = (options.categoryId || '').trim();
+  const includeHidden = Boolean(options.includeHiddenFromHome);
   const out: LiveStreamPublicDto[] = [];
 
   for (const record of streamsMap.values()) {
     if (!options.includeInternal && record.visibility === 'internal') continue;
+    if (!includeHidden && record.showOnHome === false) continue;
     if (statusFilter !== 'all' && record.status !== statusFilter) continue;
     if (catFilter && catFilter !== 'all' && record.categoryId !== catFilter) continue;
     out.push(toPublicLiveDto(record));
   }
 
-  // Sort: live streams first (most viewers, then newest), then ended (most recent)
   out.sort((a, b) => {
     if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
     if (a.status === 'live' && b.viewerCount !== a.viewerCount) {
@@ -296,11 +359,14 @@ export function createLiveStream(input: {
   categoryName: string;
   categoryColor?: string;
   visibility?: LiveStreamVisibility;
+  showOnHome?: boolean;
   hostUserId: string;
   hostUsername: string;
   hostFullName: string;
   allowChat?: boolean;
   allowLikes?: boolean;
+  allowReactions?: boolean;
+  allowedReactions?: string[];
   qualityPreset?: '720p' | '480p' | '360p';
   deviceType?: 'mobile' | 'desktop' | 'unknown';
 }): { record: LiveStreamRecord; dto: LiveStreamPublicDto; broadcasterKey: string } {
@@ -321,12 +387,15 @@ export function createLiveStream(input: {
     categoryName: sanitizePlainText(input.categoryName, 140) || 'کانال عمومی',
     categoryColor: sanitizePlainText(input.categoryColor, 32) || 'rose',
     visibility: input.visibility === 'internal' ? 'internal' : 'public',
+    showOnHome: input.showOnHome !== false,
     status: 'live',
     hostUserId: input.hostUserId,
     hostUsername: input.hostUsername,
     hostFullName: sanitizePlainText(input.hostFullName, 120) || input.hostUsername,
     allowChat: input.allowChat !== false,
     allowLikes: input.allowLikes !== false,
+    allowReactions: input.allowReactions !== false,
+    allowedReactions: sanitizeAllowedReactions(input.allowedReactions),
     qualityPreset: quality,
     deviceType,
     startedAt: nowIso,
@@ -366,6 +435,9 @@ export function updateLiveStreamMeta(
     description?: string;
     allowChat?: boolean;
     allowLikes?: boolean;
+    allowReactions?: boolean;
+    allowedReactions?: string[];
+    showOnHome?: boolean;
     visibility?: LiveStreamVisibility;
   }
 ): LiveStreamPublicDto | null {
@@ -380,6 +452,11 @@ export function updateLiveStreamMeta(
   }
   if (typeof patch.allowChat === 'boolean') record.allowChat = patch.allowChat;
   if (typeof patch.allowLikes === 'boolean') record.allowLikes = patch.allowLikes;
+  if (typeof patch.allowReactions === 'boolean') record.allowReactions = patch.allowReactions;
+  if (Array.isArray(patch.allowedReactions)) {
+    record.allowedReactions = sanitizeAllowedReactions(patch.allowedReactions);
+  }
+  if (typeof patch.showOnHome === 'boolean') record.showOnHome = patch.showOnHome;
   if (patch.visibility === 'public' || patch.visibility === 'internal') {
     record.visibility = patch.visibility;
   }
@@ -434,6 +511,7 @@ export function appendStreamChatMessage(
   payload: {
     senderName: string;
     senderUserId?: string | null;
+    ipAddress?: string | null;
     isHost: boolean;
     text: string;
   }
@@ -443,12 +521,14 @@ export function appendStreamChatMessage(
   const cleanText = sanitizePlainText(payload.text, 500);
   if (!cleanText) return null;
   const cleanName = sanitizePlainText(payload.senderName, 60) || (payload.isHost ? record.hostFullName : 'مهمان');
+  const cleanIp = sanitizePlainText(payload.ipAddress || '', 64) || null;
 
   const msg: LiveChatMessage = {
     id: `msg-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
     streamId,
     senderName: cleanName,
     senderUserId: payload.senderUserId || null,
+    ipAddress: cleanIp,
     isHost: payload.isHost,
     text: cleanText,
     createdAt: new Date().toISOString(),
@@ -460,6 +540,16 @@ export function appendStreamChatMessage(
   }
   scheduleSave();
   return msg;
+}
+
+export function deleteStreamChatMessage(streamId: string, messageId: string): boolean {
+  const record = streamsMap.get(streamId);
+  if (!record || !Array.isArray(record.chatMessages)) return false;
+  const idx = record.chatMessages.findIndex((m) => m.id === messageId);
+  if (idx < 0) return false;
+  record.chatMessages.splice(idx, 1);
+  scheduleSave();
+  return true;
 }
 
 export function isPrivateLanHost(rawHost?: string): boolean {

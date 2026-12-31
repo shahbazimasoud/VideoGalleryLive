@@ -4,11 +4,23 @@ export type LiveStreamStatus = 'live' | 'ended';
 export type LiveStreamVisibility = 'public' | 'internal';
 export type LiveQualityPreset = '720p' | '480p' | '360p';
 
+// Binary WS relay magic bytes — must match server/liveWsHub.ts
+export const WS_BIN_FRAME_JPEG = 0x01;
+export const WS_BIN_MSE_CHUNK = 0x02;
+export const WS_BIN_MSE_INIT = 0x03;
+
+export const DEFAULT_LIVE_REACTIONS: string[] = ['❤️', '👍', '🔥', '👏', '😂', '😮'];
+
+export const PRESET_LIVE_REACTIONS: string[] = [
+  '❤️', '👍', '🔥', '👏', '😂', '😮', '🎉', '😍', '🙌', '💯', '🤩', '🤔', '🙏', '😢', '👌', '🚀',
+];
+
 export interface LiveChatMessageDto {
   id: string;
   streamId: string;
   senderName: string;
   senderUserId?: string | null;
+  ipAddress?: string | null;
   isHost: boolean;
   text: string;
   createdAt: string;
@@ -22,12 +34,15 @@ export interface LiveStreamDto {
   categoryName: string;
   categoryColor?: string;
   visibility: LiveStreamVisibility;
+  showOnHome: boolean;
   status: LiveStreamStatus;
   hostUserId: string;
   hostUsername: string;
   hostFullName: string;
   allowChat: boolean;
   allowLikes: boolean;
+  allowReactions: boolean;
+  allowedReactions: string[];
   qualityPreset: LiveQualityPreset;
   deviceType: 'mobile' | 'desktop' | 'unknown';
   startedAt: string;
@@ -37,6 +52,7 @@ export interface LiveStreamDto {
   viewerCount: number;
   totalViews: number;
   likesCount: number;
+  commentsCount: number;
   broadcasterOnline: boolean;
   previewImageDataUrl: string | null;
 }
@@ -203,6 +219,7 @@ export interface LiveManageStats {
   endedCount: number;
   totalViews: number;
   totalLikes: number;
+  totalComments: number;
   peakViewers: number;
 }
 
@@ -220,6 +237,30 @@ export async function fetchManageLiveStreams(params?: {
   if (params?.categoryId) qs.set('categoryId', params.categoryId);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`/api/live/manage/streams${suffix}`, { headers: authHeaders(false) });
+  return parseJson(res);
+}
+
+export async function fetchManageLiveComments(streamId: string): Promise<{
+  stream: LiveStreamDto;
+  comments: LiveChatMessageDto[];
+}> {
+  const res = await fetch(`/api/live/manage/streams/${encodeURIComponent(streamId)}/comments`, {
+    headers: authHeaders(false),
+  });
+  return parseJson(res);
+}
+
+export async function deleteManageLiveCommentApi(
+  streamId: string,
+  messageId: string
+): Promise<{ success: boolean; messageId: string }> {
+  const res = await fetch(
+    `/api/live/manage/streams/${encodeURIComponent(streamId)}/comments/${encodeURIComponent(messageId)}`,
+    {
+      method: 'DELETE',
+      headers: authHeaders(false),
+    }
+  );
   return parseJson(res);
 }
 
@@ -248,8 +289,11 @@ export async function createLiveStream(payload: {
   description?: string;
   categoryId: string;
   visibility?: LiveStreamVisibility;
+  showOnHome?: boolean;
   allowChat?: boolean;
   allowLikes?: boolean;
+  allowReactions?: boolean;
+  allowedReactions?: string[];
   qualityPreset?: LiveQualityPreset;
   deviceType?: 'mobile' | 'desktop';
 }): Promise<{
@@ -272,8 +316,11 @@ export async function updateLiveStreamApi(
     title?: string;
     description?: string;
     visibility?: LiveStreamVisibility;
+    showOnHome?: boolean;
     allowChat?: boolean;
     allowLikes?: boolean;
+    allowReactions?: boolean;
+    allowedReactions?: string[];
   }
 ): Promise<{ stream: LiveStreamDto }> {
   const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}`, {

@@ -9,10 +9,13 @@ import {
 import {
   createLiveStream,
   deleteLiveStreamRecord,
+  deleteStreamChatMessage,
   getIceServersConfig,
   getStreamRecord,
   incrementStreamLike,
   listStreams,
+  PRESET_LIVE_REACTIONS,
+  toPublicChatMessage,
   toPublicLiveDto,
   updateLiveStreamMeta,
 } from './liveService';
@@ -81,6 +84,7 @@ liveRouter.get('/live/ice-servers', (req: Request, res: Response) => {
     success: true,
     iceServers: cfg.iceServers,
     useRelayOnly: cfg.useRelayOnly,
+    presetReactions: PRESET_LIVE_REACTIONS,
   });
 });
 
@@ -104,6 +108,7 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
 
     const allStreams = listStreams({
       includeInternal: true,
+      includeHiddenFromHome: true,
       status,
       categoryId,
     });
@@ -115,9 +120,11 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
       : [];
 
     const scopeBase = canManageAll
-      ? listStreams({ includeInternal: true, status: 'all' })
+      ? listStreams({ includeInternal: true, includeHiddenFromHome: true, status: 'all' })
       : canGoLive
-      ? listStreams({ includeInternal: true, status: 'all' }).filter((s) => s.hostUserId === actor.userId)
+      ? listStreams({ includeInternal: true, includeHiddenFromHome: true, status: 'all' }).filter(
+          (s) => s.hostUserId === actor.userId
+        )
       : [];
 
     const stats = {
@@ -126,6 +133,7 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
       endedCount: scopeBase.filter((s) => s.status === 'ended').length,
       totalViews: scopeBase.reduce((sum, s) => sum + (Number(s.totalViews) || 0), 0),
       totalLikes: scopeBase.reduce((sum, s) => sum + (Number(s.likesCount) || 0), 0),
+      totalComments: scopeBase.reduce((sum, s) => sum + (Number(s.commentsCount) || 0), 0),
       peakViewers: scopeBase.reduce((max, s) => Math.max(max, Number(s.peakViewers) || 0), 0),
     };
 
@@ -141,7 +149,59 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
   }
 });
 
-// List active / ended live streams
+// Management endpoint: Read all comments for a broadcast (including commenter IP addresses)
+liveRouter.get('/live/manage/streams/:id/comments', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'شما مجاز به مشاهده کامنت‌های این پخش نیستید.' });
+  }
+
+  return res.json({
+    success: true,
+    stream: toPublicLiveDto(record),
+    comments: Array.isArray(record.chatMessages) ? record.chatMessages : [],
+  });
+});
+
+// Management endpoint: Delete a single comment from a broadcast
+liveRouter.delete('/live/manage/streams/:id/comments/:msgId', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const msgId = String(req.params.msgId || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'شما مجاز به حذف کامنت‌های این پخش نیستید.' });
+  }
+
+  const deleted = deleteStreamChatMessage(streamId, msgId);
+  if (!deleted) {
+    return res.status(404).json({ success: false, error: 'کامنت یافت نشد.' });
+  }
+  broadcastRoomEvent(streamId, { type: 'chat:deleted', streamId, messageId: msgId });
+  return res.json({ success: true, messageId: msgId });
+});
+
+// List active / ended live streams visible on the homepage
 liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
   try {
     const actor = await resolveOptionalActor(req);
@@ -151,6 +211,7 @@ liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
     const categoryId = String(req.query.categoryId || '').trim();
     const streams = listStreams({
       includeInternal: Boolean(actor),
+      includeHiddenFromHome: false,
       status,
       categoryId,
     });
@@ -165,7 +226,7 @@ liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
   }
 });
 
-// Get single live stream detail + recent chat messages
+// Get single live stream detail + recent public chat messages (never leaks IP)
 liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) => {
   try {
     const actor = await resolveOptionalActor(req);
@@ -180,7 +241,7 @@ liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) =
     return res.json({
       success: true,
       stream: toPublicLiveDto(record),
-      chatMessages: record.chatMessages.slice(-100),
+      chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
       iceServers: iceCfg.iceServers,
       useRelayOnly: iceCfg.useRelayOnly,
     });
@@ -228,11 +289,14 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
       categoryName: targetCategory.name,
       categoryColor: targetCategory.color || 'rose',
       visibility: req.body?.visibility === 'internal' ? 'internal' : 'public',
+      showOnHome: req.body?.showOnHome !== false,
       hostUserId: actor.userId,
       hostUsername: actor.username,
       hostFullName: actor.fullName || actor.username,
       allowChat: req.body?.allowChat !== false,
       allowLikes: req.body?.allowLikes !== false,
+      allowReactions: req.body?.allowReactions !== false,
+      allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
       qualityPreset: req.body?.qualityPreset,
       deviceType: req.body?.deviceType,
     });
@@ -260,7 +324,7 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
   }
 });
 
-// Update stream metadata (title, description, chat/like toggles)
+// Update stream metadata (title, description, chat/like/reaction/showOnHome toggles)
 liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
   const actor = await requireActor(req, res);
   if (!actor) return;
@@ -282,6 +346,9 @@ liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
     description: typeof req.body?.description === 'string' ? req.body.description : undefined,
     allowChat: typeof req.body?.allowChat === 'boolean' ? req.body.allowChat : undefined,
     allowLikes: typeof req.body?.allowLikes === 'boolean' ? req.body.allowLikes : undefined,
+    allowReactions: typeof req.body?.allowReactions === 'boolean' ? req.body.allowReactions : undefined,
+    allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
+    showOnHome: typeof req.body?.showOnHome === 'boolean' ? req.body.showOnHome : undefined,
     visibility:
       req.body?.visibility === 'public' || req.body?.visibility === 'internal'
         ? req.body.visibility

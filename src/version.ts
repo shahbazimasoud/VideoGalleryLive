@@ -10,9 +10,30 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.2';
+export const APP_VERSION = '1.34.3';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.3',
+    releaseDate: '2026-12-31',
+    type: 'minor',
+    title: 'افزایش سرعت پخش زنده (رله باینری)، ثبت IP کامنت‌ها، نمایش تمام‌صفحه، مدیریت صفحه اصلی و ری‌اکت ایموجی',
+    title_en: 'Faster Binary Live Relay, Commenter IP Logging, Fullscreen Mode, Homepage Toggle & Custom Emoji Reactions',
+    changes: [
+      'بهینه‌سازی اساسی سرعت و روانی پخش زنده با جایگزینی JSON/Base64 با فریم‌های باینری مستقیم وب‌سوکت، استفاده مجدد از Canvas، حذف فشرده‌سازی اضافه وب‌سوکت و کاهش تاخیر MSE به زیر ۱.۵ ثانیه همراه با کنترل فشار شبکه برای هر بیننده',
+      'ثبت خصوصی آدرس IP ارسال‌کنندگان کامنت در چت زنده و نمایش آن فقط در پنل مدیریت پخش‌های زنده و استودیو میزبان (بدون افشای IP برای بینندگان عمومی)',
+      'افزودن گزینه «فعال/غیرفعال کردن نمایش در صفحه اصلی» در منوی سه‌نقطه مدیریت پخش زنده با به‌روزرسانی لحظه‌ای صفحه اصلی',
+      'افزودن بخش «مشاهده کامنت‌ها» در پنل مدیریت پخش‌های زنده همراه با جستجو، نمایش IP و امکان حذف هر کامنت',
+      'بهبود دکمه تمام‌صفحه (Fullscreen) پخش‌کننده زنده با پشتیبانی جایگزین برای مرورگرهای موبایل و آی‌فریم، و افزودن ری‌اکت‌های ایموجی شناور روی ویدیو با امکان انتخاب و شخصی‌سازی اموجی‌ها توسط مجری پیش از پخش و حین پخش',
+    ],
+    changes_en: [
+      'Dramatically improved live playback speed and smoothness using binary WebSocket relay frames (zero base64/JSON overhead), reused capture canvas, disabled perMessageDeflate CPU overhead, tighter MSE live-edge catch-up (<1.5s), and per-viewer backpressure dropping',
+      'Privately captured commenter IP addresses on live chat messages and displayed them exclusively inside the Live Management comments modal and broadcaster studio (never leaked to public viewers)',
+      'Added a Show/Hide on Homepage toggle inside the 3-dot menu of Live Management with instant real-time homepage lobby sync',
+      'Added a dedicated Read & Manage Comments modal in Live Management with search, sender IP badges, timestamps, and per-comment deletion',
+      'Added reliable fullscreen (with pseudo-fullscreen fallback for mobile/iframe) and real-time floating emoji reactions on video with broadcaster customization before and during the stream',
+    ],
+  },
   {
     version: '1.34.2',
     releaseDate: '2026-12-31',

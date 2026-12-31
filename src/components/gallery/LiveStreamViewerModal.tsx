@@ -11,6 +11,7 @@ import {
   Volume2,
   VolumeX,
   Maximize,
+  Minimize,
   RefreshCw,
   Loader2,
   WifiOff,
@@ -19,14 +20,19 @@ import {
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
+  DEFAULT_LIVE_REACTIONS,
   fetchLiveStreamDetail,
   formatLiveDuration,
   getLiveWsUrl,
   likeLiveStreamApi,
   LiveChatMessageDto,
   LiveStreamDto,
+  WS_BIN_FRAME_JPEG,
+  WS_BIN_MSE_CHUNK,
+  WS_BIN_MSE_INIT,
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
+import { FloatingReactionItem, FloatingReactionsOverlay } from './LiveReactions';
 
 interface LiveStreamViewerModalProps {
   streamId: string;
@@ -109,6 +115,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [likeCooldown, setLikeCooldown] = useState(false);
+  const [reactionCooldown, setReactionCooldown] = useState(false);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(initialStream?.durationSeconds || 0);
 
   const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -148,14 +158,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     setTransport(next);
   }, []);
 
-  const drawFrameToCanvas = useCallback(async (dataUrl: string) => {
-    if (!dataUrl) return;
-    lastFrameDataRef.current = dataUrl;
+  const drawBlobToCanvas = useCallback(async (blob: Blob) => {
     if (frameDrawingRef.current) return;
     const canvas = frameCanvasRef.current;
     if (!canvas) return;
-    const blob = dataUrlToBlob(dataUrl);
-    if (!blob) return;
 
     frameDrawingRef.current = true;
     try {
@@ -167,7 +173,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             target.width = bitmap.width;
             target.height = bitmap.height;
           }
-          const ctx = target.getContext('2d');
+          const ctx = target.getContext('2d', { alpha: false });
           if (ctx) {
             ctx.drawImage(bitmap, 0, 0);
           }
@@ -188,7 +194,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                 target.width = img.naturalWidth;
                 target.height = img.naturalHeight;
               }
-              const ctx = target.getContext('2d');
+              const ctx = target.getContext('2d', { alpha: false });
               if (ctx) ctx.drawImage(img, 0, 0);
               if (!hasLiveFrameRef.current) {
                 hasLiveFrameRef.current = true;
@@ -212,10 +218,27 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     }
   }, []);
 
+  const drawFrameToCanvas = useCallback(
+    async (dataUrl: string) => {
+      if (!dataUrl) return;
+      lastFrameDataRef.current = dataUrl;
+      const blob = dataUrlToBlob(dataUrl);
+      if (!blob) return;
+      await drawBlobToCanvas(blob);
+    },
+    [drawBlobToCanvas]
+  );
+
   const teardownMse = useCallback(() => {
+    const wasReady = mseReadyRef.current;
     mseReadyRef.current = false;
     mseQueueRef.current = [];
     sourceBufferRef.current = null;
+    if (wasReady && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      try {
+        wsRef.current.send(JSON.stringify({ type: 'relay:mse_state', streamId, active: false }));
+      } catch {}
+    }
     if (mediaSourceRef.current) {
       try {
         if (mediaSourceRef.current.readyState === 'open') {
@@ -238,7 +261,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       mseUrlRef.current = null;
     }
     mseMimeRef.current = null;
-  }, []);
+  }, [streamId]);
 
   const flushMseQueue = useCallback(() => {
     const sb = sourceBufferRef.current;
@@ -252,64 +275,66 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       const vid = mseVideoRef.current;
       if (vid && vid.buffered && vid.buffered.length > 0) {
         const end = vid.buffered.end(vid.buffered.length - 1);
-        // Keep latency low by jumping near the live edge if behind by >3.5s
-        if (end - vid.currentTime > 3.5) {
+        // Tight live-edge jump keeps latency under ~1.2s
+        if (end - vid.currentTime > 1.6) {
           try {
-            vid.currentTime = Math.max(0, end - 0.5);
+            vid.currentTime = Math.max(0, end - 0.25);
           } catch {}
         }
-        // Trim old buffer to keep memory small
-        if (vid.buffered.length > 0 && end - vid.buffered.start(0) > 25 && !sb.updating) {
+        if (vid.buffered.length > 0 && end - vid.buffered.start(0) > 15 && !sb.updating) {
           try {
-            sb.remove(vid.buffered.start(0), end - 12);
+            sb.remove(vid.buffered.start(0), end - 8);
           } catch {}
         }
       }
       if (vid && vid.paused && transportRef.current !== 'webrtc') {
+        const markMseActive = () => {
+          if (transportRef.current !== 'webrtc') {
+            if (!mseReadyRef.current) {
+              mseReadyRef.current = true;
+              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                try {
+                  wsRef.current.send(JSON.stringify({ type: 'relay:mse_state', streamId, active: true }));
+                } catch {}
+              }
+            }
+            setActiveTransport('mse');
+          }
+        };
         vid
           .play()
           .then(() => {
             setAutoplayBlocked(false);
-            if (transportRef.current !== 'webrtc') {
-              mseReadyRef.current = true;
-              setActiveTransport('mse');
-            }
+            markMseActive();
           })
           .catch(() => {
-            // Try muted autoplay so video always shows immediately
             vid.muted = true;
             setMuted(true);
             vid
               .play()
               .then(() => {
                 setAutoplayBlocked(true);
-                if (transportRef.current !== 'webrtc') {
-                  mseReadyRef.current = true;
-                  setActiveTransport('mse');
-                }
+                markMseActive();
               })
               .catch(() => {});
           });
       }
     } catch {
-      // Mark MSE broken and fall back seamlessly to live JPEG motion frames
       mseBrokenRef.current = true;
       teardownMse();
       if (transportRef.current !== 'webrtc') {
         setActiveTransport('frames');
       }
     }
-  }, [setActiveTransport, teardownMse]);
+  }, [setActiveTransport, streamId, teardownMse]);
 
-  const initMseWithHeader = useCallback(
-    (mime: string, initB64: string) => {
+  const initMseWithBytes = useCallback(
+    (mime: string, initBytes: Uint8Array) => {
       if (mseBrokenRef.current || transportRef.current === 'webrtc') return;
       if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(mime)) {
         mseBrokenRef.current = true;
         return;
       }
-
-      const initBytes = base64ToUint8Array(initB64);
 
       if (mediaSourceRef.current && mseMimeRef.current === mime && sourceBufferRef.current) {
         return;
@@ -351,6 +376,13 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       });
     },
     [flushMseQueue, setActiveTransport, teardownMse]
+  );
+
+  const initMseWithHeader = useCallback(
+    (mime: string, initB64: string) => {
+      initMseWithBytes(mime, base64ToUint8Array(initB64));
+    },
+    [initMseWithBytes]
   );
 
   const subscribeRelay = useCallback(() => {
@@ -497,6 +529,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     const openSocket = () => {
       if (!active || streamEndedRef.current) return;
       const ws = new WebSocket(getLiveWsUrl());
+      ws.binaryType = 'arraybuffer';
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -517,12 +550,42 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             token: getAuthToken(),
           })
         );
-        // Always subscribe to the instant server relay right away so viewers see live picture immediately.
-        // On non-LAN connections with WebRTC available, WebRTC will seamlessly upgrade and unsubscribe.
         subscribeRelay();
       };
 
       ws.onmessage = async (ev) => {
+        // ---- Fast Binary Media Frame Path (zero base64/JSON overhead) ----
+        if (ev.data instanceof ArrayBuffer) {
+          const bytes = new Uint8Array(ev.data);
+          if (bytes.byteLength < 4) return;
+          const kind = bytes[0];
+          const payload = bytes.subarray(1);
+          if (kind === WS_BIN_FRAME_JPEG) {
+            if (transportRef.current !== 'webrtc' && transportRef.current !== 'mse') {
+              void drawBlobToCanvas(new Blob([payload], { type: 'image/jpeg' }));
+              if (transportRef.current === 'connecting') {
+                setActiveTransport('frames');
+              }
+            }
+            return;
+          }
+          if (kind === WS_BIN_MSE_INIT) {
+            if (transportRef.current !== 'webrtc' && mseMimeRef.current) {
+              initMseWithBytes(mseMimeRef.current, payload.slice());
+            }
+            return;
+          }
+          if (kind === WS_BIN_MSE_CHUNK) {
+            if (transportRef.current !== 'webrtc' && !mseBrokenRef.current && sourceBufferRef.current) {
+              if (mseQueueRef.current.length > 4) mseQueueRef.current.shift();
+              mseQueueRef.current.push(payload.slice());
+              flushMseQueue();
+            }
+            return;
+          }
+          return;
+        }
+
         let msg: any;
         try {
           msg = JSON.parse(String(ev.data || '{}'));
@@ -597,6 +660,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           }
           return;
         }
+        if (msg.type === 'live:media_mime' && msg.mime) {
+          mseMimeRef.current = String(msg.mime);
+          return;
+        }
         if (msg.type === 'live:media_init' && msg.mime && msg.data) {
           if (transportRef.current !== 'webrtc') {
             initMseWithHeader(String(msg.mime), String(msg.data));
@@ -607,7 +674,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           if (transportRef.current !== 'webrtc' && !mseBrokenRef.current && sourceBufferRef.current) {
             try {
               const bytes = base64ToUint8Array(String(msg.data));
-              if (mseQueueRef.current.length > 8) mseQueueRef.current.shift();
+              if (mseQueueRef.current.length > 4) mseQueueRef.current.shift();
               mseQueueRef.current.push(bytes);
               flushMseQueue();
             } catch {}
@@ -631,6 +698,20 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           setLikesCount(msg.likesCount);
           return;
         }
+        if (msg.type === 'live:emoji_reaction' && msg.emoji) {
+          const id = String(msg.id || `${Date.now()}-${Math.random()}`);
+          const item: FloatingReactionItem = {
+            id,
+            emoji: String(msg.emoji),
+            rightPct: 5 + Math.floor(Math.random() * 24),
+            swayPx: (Math.random() > 0.5 ? 1 : -1) * (10 + Math.floor(Math.random() * 18)),
+          };
+          setFloatingReactions((prev) => [...prev.slice(-24), item]);
+          window.setTimeout(() => {
+            setFloatingReactions((prev) => prev.filter((r) => r.id !== id));
+          }, 2700);
+          return;
+        }
         if (msg.type === 'live:updated' && msg.stream) {
           setStream(msg.stream);
           if (msg.stream.previewImageDataUrl && transportRef.current === 'connecting') {
@@ -645,6 +726,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           closePc();
           teardownMse();
           setActiveTransport('connecting');
+          return;
+        }
+        if (msg.type === 'chat:deleted' && msg.messageId) {
+          setChatMessages((prev) => prev.filter((m) => m.id !== msg.messageId));
           return;
         }
         if (msg.type === 'chat:message' && msg.message) {
@@ -764,13 +849,51 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     if (!next) setAutoplayBlocked(false);
   };
 
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && pseudoFullscreen) {
+        setPseudoFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pseudoFullscreen]);
+
   const handleFullscreen = () => {
     const el = playerContainerRef.current;
     if (!el) return;
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
+      setPseudoFullscreen(false);
+      return;
+    }
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      return;
+    }
+    if (typeof el.requestFullscreen === 'function') {
+      el.requestFullscreen().catch(() => {
+        setPseudoFullscreen(true);
+      });
     } else {
-      el.requestFullscreen?.().catch(() => {});
+      setPseudoFullscreen(true);
+    }
+  };
+
+  const handleSendReaction = (emoji: string) => {
+    if (!stream || stream.status !== 'live' || stream.allowReactions === false || reactionCooldown) return;
+    setReactionCooldown(true);
+    window.setTimeout(() => setReactionCooldown(false), 180);
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'live:emoji_reaction', streamId, emoji }));
     }
   };
 
@@ -919,7 +1042,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
               <div className="lg:col-span-8 space-y-3">
                 <div
                   ref={playerContainerRef}
-                  className="relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10"
+                  className={
+                    pseudoFullscreen
+                      ? 'fixed inset-0 z-[12000] bg-black flex items-center justify-center'
+                      : 'relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10'
+                  }
                 >
                   {/* Layer 1: Primary WebRTC Video */}
                   <video
@@ -1021,9 +1148,12 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     </button>
                   )}
 
+                  {/* Floating Live Emoji Reactions */}
+                  <FloatingReactionsOverlay items={floatingReactions} />
+
                   {/* Player bottom controls */}
                   {stream.status === 'live' && (
-                    <div className="absolute bottom-0 inset-x-0 z-[6] px-3 py-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-center justify-between gap-2 text-white">
+                    <div className="absolute bottom-0 inset-x-0 z-[6] px-3 py-2 bg-gradient-to-t from-black/85 via-black/45 to-transparent flex items-center justify-between gap-2 text-white">
                       <div className="flex items-center gap-2 text-xs tabular-nums">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 font-bold text-[10px]">
                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -1035,6 +1165,25 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                           <span>{viewerCount}</span>
                         </span>
                       </div>
+
+                      {/* Quick inline reaction buttons inside fullscreen too */}
+                      {(isFullscreen || pseudoFullscreen) && stream.allowReactions !== false && (
+                        <div className="hidden sm:flex items-center gap-1 bg-black/45 backdrop-blur-sm rounded-full px-2 py-1">
+                          {(stream.allowedReactions?.length ? stream.allowedReactions : DEFAULT_LIVE_REACTIONS)
+                            .slice(0, 6)
+                            .map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() => handleSendReaction(emoji)}
+                                className="w-7 h-7 rounded-full hover:bg-white/20 text-base flex items-center justify-center transition transform active:scale-125 cursor-pointer"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                        </div>
+                      )}
+
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
@@ -1057,15 +1206,51 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                         <button
                           type="button"
                           onClick={handleFullscreen}
-                          title={isEn ? 'Fullscreen' : 'تمام‌صفحه'}
+                          title={
+                            isFullscreen || pseudoFullscreen
+                              ? isEn ? 'Exit Fullscreen' : 'خروج از تمام‌صفحه'
+                              : isEn ? 'Fullscreen' : 'تمام‌صفحه'
+                          }
                           className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
                         >
-                          <Maximize className="w-4 h-4" />
+                          {isFullscreen || pseudoFullscreen ? (
+                            <Minimize className="w-4 h-4" />
+                          ) : (
+                            <Maximize className="w-4 h-4" />
+                          )}
                         </button>
                       </div>
                     </div>
                   )}
                 </div>
+
+                {/* Live Emoji Reactions Bar below player */}
+                {stream.status === 'live' && stream.allowReactions !== false && (
+                  <div className={`px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 overflow-x-auto ${cardBg}`}>
+                    <span className={`text-[11px] font-semibold whitespace-nowrap shrink-0 ${mutedText}`}>
+                      {isEn ? 'React:' : 'واکنش سریع:'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {(stream.allowedReactions?.length ? stream.allowedReactions : DEFAULT_LIVE_REACTIONS).map(
+                        (emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => handleSendReaction(emoji)}
+                            className={`w-9 h-9 rounded-xl border text-lg flex items-center justify-center transition transform hover:scale-110 active:scale-125 cursor-pointer shrink-0 ${
+                              isLightMode
+                                ? 'bg-white border-slate-200 hover:bg-rose-50 hover:border-rose-300'
+                                : 'bg-white/[0.05] border-white/10 hover:bg-rose-500/20 hover:border-rose-500/40'
+                            }`}
+                            title={isEn ? 'Send reaction' : 'ارسال واکنش'}
+                          >
+                            {emoji}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 {/* Actions & Info */}
                 <div className={`p-3.5 rounded-2xl border space-y-2.5 ${cardBg}`}>

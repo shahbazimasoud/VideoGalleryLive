@@ -6,6 +6,7 @@ import { findUserById, findUserByUsername } from './db';
 import {
   ActiveRoomRuntime,
   appendStreamChatMessage,
+  DEFAULT_LIVE_REACTIONS,
   endLiveStream,
   getOrCreateRoom,
   getRoom,
@@ -14,12 +15,19 @@ import {
   listStreams,
   recordStreamPreviewFrame,
   sanitizePlainText,
+  toPublicChatMessage,
   toPublicLiveDto,
   verifyBroadcasterKey,
 } from './liveService';
 
+// Binary WS relay packet magic bytes (eliminates base64 + JSON overhead for ~33% faster live video)
+export const WS_BIN_FRAME_JPEG = 0x01;
+export const WS_BIN_MSE_CHUNK = 0x02;
+export const WS_BIN_MSE_INIT = 0x03;
+
 interface ExtendedWs extends WebSocket {
   isAlive?: boolean;
+  clientIp?: string;
   subscribedLobby?: boolean;
   lobbyIncludeInternal?: boolean;
   role?: 'broadcaster' | 'viewer' | null;
@@ -34,10 +42,24 @@ interface ExtendedWs extends WebSocket {
 let wss: WebSocketServer | null = null;
 const lobbyClients = new Set<ExtendedWs>();
 
+function extractWsClientIp(req: http.IncomingMessage): string {
+  const fwd = req.headers['x-forwarded-for'];
+  const raw = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(',')[0]?.trim() || req.socket.remoteAddress || '127.0.0.1';
+  return raw.replace(/^::ffff:/, '').slice(0, 64) || '127.0.0.1';
+}
+
 function safeSend(ws: WebSocket | null | undefined, payload: Record<string, unknown>): void {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   try {
     ws.send(JSON.stringify(payload));
+  } catch {}
+}
+
+function safeSendBinary(ws: WebSocket | null | undefined, buf: Buffer, maxBuffered = 300_000): void {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > maxBuffered) return; // drop stale frame instead of building viewer latency
+  try {
+    ws.send(buf, { binary: true });
   } catch {}
 }
 
@@ -83,9 +105,15 @@ async function resolveWsAuth(token?: string): Promise<{
 
 export function broadcastLobbyEvent(event: string, streamDto: ReturnType<typeof toPublicLiveDto>): void {
   const isInternal = streamDto.visibility === 'internal';
+  const hiddenFromHome = streamDto.showOnHome === false;
   for (const client of lobbyClients) {
     if (client.readyState !== WebSocket.OPEN) {
       lobbyClients.delete(client);
+      continue;
+    }
+    if (hiddenFromHome) {
+      // Remove instantly from homepage lobby whenever hidden
+      safeSend(client, { type: 'live:deleted', streamId: streamDto.id });
       continue;
     }
     if (isInternal && !client.lobbyIncludeInternal) continue;
@@ -145,6 +173,9 @@ export function notifyStreamEnded(streamId: string): void {
   const room = getRoom(streamId);
   if (room) {
     room.broadcasterWs = null;
+    room.relayInitBuffer = null;
+    room.relayRecentBuffers = [];
+    room.latestLiveFrameBuffer = null;
     room.viewers.clear();
   }
 }
@@ -177,6 +208,8 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
       room.broadcasterWs = null;
       room.relayInitChunk = null;
       room.relayRecentChunks = [];
+      room.relayInitBuffer = null;
+      room.relayRecentBuffers = [];
       broadcastRoomEvent(streamId, { type: 'broadcaster:offline', streamId }, ws);
       broadcastRoomStats(streamId);
     } else if (ws.role === 'viewer' && ws.viewerId) {
@@ -201,7 +234,11 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
 
 export function attachLiveWebSocketServer(server: http.Server): WebSocketServer {
   if (wss) return wss;
-  wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
+  wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 2 * 1024 * 1024,
+    perMessageDeflate: false, // disable zlib CPU overhead on already-compressed JPEG/WebM live frames
+  });
 
   server.on('upgrade', (request, socket, head) => {
     try {
@@ -215,7 +252,6 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
     }
   });
 
-  // Heartbeat keeps viewer counts accurate when mobile clients drop off abruptly
   const heartbeat = setInterval(() => {
     if (!wss) return;
     for (const raw of wss.clients) {
@@ -237,14 +273,64 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
 
   wss.on('close', () => clearInterval(heartbeat));
 
-  wss.on('connection', (rawWs) => {
+  wss.on('connection', (rawWs, req) => {
     const ws = rawWs as ExtendedWs;
     ws.isAlive = true;
+    ws.clientIp = extractWsClientIp(req);
+
     ws.on('pong', () => {
       ws.isAlive = true;
     });
 
-    ws.on('message', async (rawData) => {
+    ws.on('message', async (rawData, isBinary) => {
+      // ---- Fast Binary Media Relay Path (zero JSON/base64/regex overhead) ----
+      if (isBinary) {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const buf = Buffer.isBuffer(rawData)
+          ? rawData
+          : Array.isArray(rawData)
+          ? Buffer.concat(rawData)
+          : Buffer.from(rawData as ArrayBuffer);
+        if (buf.length < 4 || buf.length > 1_200_000) return;
+
+        const kind = buf[0];
+        if (kind === WS_BIN_FRAME_JPEG) {
+          // Validate JPEG SOI header (0xFF 0xD8)
+          if (buf[1] !== 0xff || buf[2] !== 0xd8 || buf.length > 280_000) return;
+          const now = Date.now();
+          if (now - room.broadcasterLastStreamFrameAt < 38) return; // cap ~26 fps
+          room.broadcasterLastStreamFrameAt = now;
+          room.latestLiveFrameBuffer = buf;
+          for (const viewer of room.viewers.values()) {
+            if (!viewer.relaySubscribed || viewer.mseActive) continue;
+            safeSendBinary(viewer.ws, buf, 220_000);
+          }
+          return;
+        }
+        if (kind === WS_BIN_MSE_INIT) {
+          room.relayInitBuffer = buf;
+          room.relayRecentBuffers = [];
+          for (const viewer of room.viewers.values()) {
+            if (!viewer.relaySubscribed) continue;
+            safeSendBinary(viewer.ws, buf, 600_000);
+          }
+          return;
+        }
+        if (kind === WS_BIN_MSE_CHUNK) {
+          room.relayRecentBuffers.push(buf);
+          if (room.relayRecentBuffers.length > 2) room.relayRecentBuffers.shift();
+          for (const viewer of room.viewers.values()) {
+            if (!viewer.relaySubscribed) continue;
+            safeSendBinary(viewer.ws, buf, 450_000);
+          }
+          return;
+        }
+        return;
+      }
+
+      // ---- JSON Control / Signaling / Chat / Reactions ----
       let msg: any;
       try {
         msg = JSON.parse(String(rawData || '{}'));
@@ -267,7 +353,11 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         lobbyClients.add(ws);
         safeSend(ws, {
           type: 'live:list',
-          streams: listStreams({ includeInternal: auth.authenticated, status: 'all' }),
+          streams: listStreams({
+            includeInternal: auth.authenticated,
+            includeHiddenFromHome: false,
+            status: 'all',
+          }),
         });
         return;
       }
@@ -306,7 +396,8 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           type: 'broadcaster:joined',
           stream: dto,
           viewerIds: Array.from(room.viewers.keys()),
-          chatMessages: record.chatMessages.slice(-80),
+          // Broadcaster studio is authenticated host: receives comments including IP
+          chatMessages: record.chatMessages.slice(-100),
           relayActive: countRelaySubscribers(room) > 0,
         });
 
@@ -315,7 +406,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         return;
       }
 
-      // ---- Broadcaster Preview Thumbnail Frame ----
+      // ---- Broadcaster Preview Thumbnail Frame (persisted card cover) ----
       if (type === 'broadcaster:frame') {
         if (ws.role !== 'broadcaster' || !ws.streamId) return;
         const room = getRoom(ws.streamId);
@@ -333,13 +424,29 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         return;
       }
 
-      // ---- Broadcaster High-Frequency Live Motion Frame Relay (Fallback for all browsers / iOS / NAT) ----
+      // ---- Broadcaster MSE Mime Header Notice (paired with binary 0x03/0x02 packets) ----
+      if (type === 'broadcaster:media_mime') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const mime = sanitizePlainText(msg?.mime, 80);
+        if (!/^video\/(webm|mp4)/i.test(mime)) return;
+        room.relayMime = mime;
+        for (const viewer of room.viewers.values()) {
+          if (viewer.relaySubscribed) {
+            safeSend(viewer.ws, { type: 'live:media_mime', streamId: ws.streamId, mime });
+          }
+        }
+        return;
+      }
+
+      // ---- Legacy JSON Motion Frame Fallback ----
       if (type === 'broadcaster:stream_frame') {
         if (ws.role !== 'broadcaster' || !ws.streamId) return;
         const room = getRoom(ws.streamId);
         if (!room || room.broadcasterWs !== ws) return;
         const now = Date.now();
-        if (now - room.broadcasterLastStreamFrameAt < 90) return; // cap ~11 fps
+        if (now - room.broadcasterLastStreamFrameAt < 50) return;
         const raw = typeof msg?.dataUrl === 'string' ? msg.dataUrl.trim() : '';
         if (!raw || raw.length > 260_000 || !/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) return;
         room.broadcasterLastStreamFrameAt = now;
@@ -351,7 +458,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           ts: now,
         });
         for (const viewer of room.viewers.values()) {
-          if (viewer.relaySubscribed && viewer.ws.readyState === WebSocket.OPEN) {
+          if (viewer.relaySubscribed && !viewer.mseActive && viewer.ws.readyState === WebSocket.OPEN && viewer.ws.bufferedAmount < 240_000) {
             try {
               viewer.ws.send(framePayload);
             } catch {}
@@ -360,7 +467,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         return;
       }
 
-      // ---- Broadcaster MediaRecorder WebM/MP4 Relay (Smooth Video + Audio through any NAT/Firewall) ----
+      // ---- Legacy JSON MSE Init/Chunk Fallback ----
       if (type === 'broadcaster:media_init') {
         if (ws.role !== 'broadcaster' || !ws.streamId) return;
         const room = getRoom(ws.streamId);
@@ -395,7 +502,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const data = typeof msg?.data === 'string' ? msg.data : '';
         if (!data || data.length > 1_400_000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
         room.relayRecentChunks.push(data);
-        if (room.relayRecentChunks.length > 4) {
+        if (room.relayRecentChunks.length > 2) {
           room.relayRecentChunks.shift();
         }
         const chunkMsg = JSON.stringify({
@@ -405,7 +512,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           data,
         });
         for (const viewer of room.viewers.values()) {
-          if (viewer.relaySubscribed && viewer.ws.readyState === WebSocket.OPEN) {
+          if (viewer.relaySubscribed && viewer.ws.readyState === WebSocket.OPEN && viewer.ws.bufferedAmount < 450_000) {
             try {
               viewer.ws.send(chunkMsg);
             } catch {}
@@ -461,10 +568,13 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           ws,
           displayName,
           userId: auth.userId,
+          ipAddress: ws.clientIp || '127.0.0.1',
           isAuthenticated: auth.authenticated,
           joinedAt: Date.now(),
           lastChatAt: 0,
           lastLikeAt: 0,
+          lastReactionAt: 0,
+          mseActive: false,
         });
 
         if (!room.seenViewerIds.has(viewerId)) {
@@ -480,7 +590,8 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           type: 'room:state',
           viewerId,
           stream: dto,
-          chatMessages: record.chatMessages.slice(-100),
+          // Never expose commenter IP addresses to public viewers
+          chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
         });
 
         if (record.status === 'live' && room.broadcasterWs) {
@@ -492,6 +603,16 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           });
         }
         broadcastRoomStats(streamId);
+        return;
+      }
+
+      // ---- Viewer MSE state toggle (avoids sending duplicate JPEG frames when MSE video is smoothly playing) ----
+      if (type === 'relay:mse_state') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const viewer = room?.viewers.get(ws.viewerId);
+        if (!viewer) return;
+        viewer.mseActive = Boolean(msg?.active);
         return;
       }
 
@@ -508,12 +629,23 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const viewer = room?.viewers.get(ws.viewerId);
         if (!room || !viewer) return;
         viewer.relaySubscribed = true;
-        // Immediately push latest live frame + cached WebM init chunk so viewer gets instant picture
-        const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
-        if (frame) {
-          safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now() });
+        viewer.mseActive = false;
+        // Push latest live binary frame (or legacy dataUrl) immediately for instant video display
+        if (room.latestLiveFrameBuffer) {
+          safeSendBinary(ws, room.latestLiveFrameBuffer, 400_000);
+        } else {
+          const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
+          if (frame) {
+            safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now() });
+          }
         }
-        if (room.relayMime && room.relayInitChunk) {
+        if (room.relayMime && room.relayInitBuffer) {
+          safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
+          safeSendBinary(ws, room.relayInitBuffer, 700_000);
+          for (const chunk of room.relayRecentBuffers) {
+            safeSendBinary(ws, chunk, 700_000);
+          }
+        } else if (room.relayMime && room.relayInitChunk) {
           safeSend(ws, {
             type: 'live:media_init',
             streamId: ws.streamId,
@@ -539,6 +671,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const viewer = room?.viewers.get(ws.viewerId);
         if (!room || !viewer) return;
         viewer.relaySubscribed = false;
+        viewer.mseActive = false;
         notifyRelayDemand(room);
         return;
       }
@@ -612,7 +745,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         return;
       }
 
-      // ---- Live Chat ----
+      // ---- Live Chat (stores commenter IP privately for panel/host) ----
       if (type === 'chat:send') {
         if (!ws.streamId) return;
         const room = getRoom(ws.streamId);
@@ -639,20 +772,63 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const savedMsg = appendStreamChatMessage(ws.streamId, {
           senderName,
           senderUserId: ws.userId,
+          ipAddress: ws.clientIp || '127.0.0.1',
           isHost: ws.role === 'broadcaster',
           text: String(msg?.text || ''),
         });
         if (savedMsg) {
-          broadcastRoomEvent(ws.streamId, {
-            type: 'chat:message',
-            streamId: ws.streamId,
-            message: savedMsg,
-          });
+          // Broadcaster sees IP address in studio chat
+          if (room.broadcasterWs) {
+            safeSend(room.broadcasterWs, {
+              type: 'chat:message',
+              streamId: ws.streamId,
+              message: savedMsg,
+            });
+          }
+          // Public viewers NEVER receive commenter IP addresses
+          const publicMsg = toPublicChatMessage(savedMsg);
+          for (const viewer of room.viewers.values()) {
+            safeSend(viewer.ws, {
+              type: 'chat:message',
+              streamId: ws.streamId,
+              message: publicMsg,
+            });
+          }
         }
         return;
       }
 
-      // ---- Live Like / Reaction ----
+      // ---- Live Emoji Reaction ----
+      if (type === 'live:emoji_reaction') {
+        if (!ws.streamId) return;
+        const record = getStreamRecord(ws.streamId);
+        const room = getRoom(ws.streamId);
+        if (!record || !room || record.status !== 'live' || record.allowReactions === false) return;
+        const emoji = String(msg?.emoji || '').trim();
+        const allowed = Array.isArray(record.allowedReactions) && record.allowedReactions.length > 0
+          ? record.allowedReactions
+          : DEFAULT_LIVE_REACTIONS;
+        if (!emoji || !allowed.includes(emoji)) return;
+
+        const now = Date.now();
+        if (ws.role === 'viewer' && ws.viewerId) {
+          const viewer = room.viewers.get(ws.viewerId);
+          if (!viewer || now - viewer.lastReactionAt < 180) return;
+          viewer.lastReactionAt = now;
+        }
+
+        broadcastRoomEvent(ws.streamId, {
+          type: 'live:emoji_reaction',
+          streamId: ws.streamId,
+          id: `rx-${now}-${crypto.randomBytes(2).toString('hex')}`,
+          emoji,
+          senderName: ws.displayName || 'بیننده',
+          ts: now,
+        });
+        return;
+      }
+
+      // ---- Live Like ----
       if (type === 'live:like') {
         if (!ws.streamId) return;
         const record = getStreamRecord(ws.streamId);

@@ -25,10 +25,13 @@ import {
   Eye,
   Clock,
   Circle,
+  Smile,
+  Globe,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
   createLiveStream,
+  DEFAULT_LIVE_REACTIONS,
   detectDeviceKind,
   endLiveStreamApi,
   fetchLiveChannels,
@@ -43,8 +46,13 @@ import {
   LiveStreamDto,
   LiveStreamVisibility,
   MediaDeviceOption,
+  updateLiveStreamApi,
+  WS_BIN_FRAME_JPEG,
+  WS_BIN_MSE_CHUNK,
+  WS_BIN_MSE_INIT,
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
+import { FloatingReactionItem, FloatingReactionsOverlay, ReactionPicker } from './LiveReactions';
 
 interface GoLiveStudioModalProps {
   open: boolean;
@@ -80,9 +88,14 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const [description, setDescription] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [visibility, setVisibility] = useState<LiveStreamVisibility>('public');
+  const [showOnHome, setShowOnHome] = useState(true);
   const [qualityPreset, setQualityPreset] = useState<LiveQualityPreset>('720p');
   const [allowChat, setAllowChat] = useState(true);
   const [allowLikes, setAllowLikes] = useState(true);
+  const [allowReactions, setAllowReactions] = useState(true);
+  const [allowedReactions, setAllowedReactions] = useState<string[]>([...DEFAULT_LIVE_REACTIONS]);
+  const [showReactionSettings, setShowReactionSettings] = useState(false);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
   const [recordLocally, setRecordLocally] = useState(false);
 
   // Media devices & controls
@@ -130,6 +143,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const relayDemandRef = useRef(false);
   const relayRecorderRef = useRef<MediaRecorder | null>(null);
   const relayFrameIntervalRef = useRef<number | null>(null);
+  const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const frameEncodingRef = useRef(false);
   const startRelayStreamingRef = useRef<() => void>(() => {});
   const frameIntervalRef = useRef<number | null>(null);
   const timerIntervalRef = useRef<number | null>(null);
@@ -173,17 +188,20 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     }
   }, []);
 
-  const blobToBase64 = (blob: Blob): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const res = String(reader.result || '');
-        const idx = res.indexOf(',');
-        resolve(idx >= 0 ? res.slice(idx + 1) : res);
-      };
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
+  const sendBinaryWithPrefix = useCallback(
+    async (ws: WebSocket, prefix: number, blob: Blob, maxBuffered: number): Promise<void> => {
+      if (ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > maxBuffered) return;
+      const arr = new Uint8Array(await blob.arrayBuffer());
+      if (arr.byteLength === 0 || ws.readyState !== WebSocket.OPEN) return;
+      const packet = new Uint8Array(arr.byteLength + 1);
+      packet[0] = prefix;
+      packet.set(arr, 1);
+      try {
+        ws.send(packet.buffer);
+      } catch {}
+    },
+    []
+  );
 
   const sendRelayMotionFrame = useCallback(() => {
     const video = previewVideoRef.current;
@@ -191,22 +209,41 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     const streamId = activeStreamIdRef.current;
     if (!video || !ws || ws.readyState !== WebSocket.OPEN || !streamId) return;
     if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
-    if (ws.bufferedAmount > 900_000) return; // avoid clogging slow uplinks
+    if (frameEncodingRef.current) return;
+    if (ws.bufferedAmount > 180_000) return; // keep latency ultra-low on slower uplinks
     try {
-      const targetW = 640;
+      const congested = ws.bufferedAmount > 65_000;
+      const targetW = congested ? 480 : qualityPreset === '360p' ? 540 : 640;
       const targetH = Math.max(200, Math.round((video.videoHeight / video.videoWidth) * targetW));
-      const canvas = document.createElement('canvas');
-      canvas.width = targetW;
-      canvas.height = targetH;
-      const ctx = canvas.getContext('2d');
+      const jpegQuality = congested ? 0.48 : 0.62;
+      let canvas = captureCanvasRef.current;
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        captureCanvasRef.current = canvas;
+      }
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) return;
       ctx.drawImage(video, 0, 0, targetW, targetH);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.56);
-      if (dataUrl.length < 245_000) {
-        ws.send(JSON.stringify({ type: 'broadcaster:stream_frame', streamId, dataUrl }));
-      }
-    } catch {}
-  }, []);
+      frameEncodingRef.current = true;
+      canvas.toBlob(
+        (blob) => {
+          frameEncodingRef.current = false;
+          if (!blob || blob.size === 0 || blob.size > 275_000) return;
+          const activeWs = wsRef.current;
+          if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+          void sendBinaryWithPrefix(activeWs, WS_BIN_FRAME_JPEG, blob, 220_000);
+        },
+        'image/jpeg',
+        jpegQuality
+      );
+    } catch {
+      frameEncodingRef.current = false;
+    }
+  }, [qualityPreset, sendBinaryWithPrefix]);
 
   const startRelayStreaming = useCallback(() => {
     stopRelayStreaming();
@@ -215,11 +252,11 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     const streamId = activeStreamIdRef.current;
     if (!stream || !ws || ws.readyState !== WebSocket.OPEN || !streamId) return;
 
-    // 1. Always start smooth live motion frames (works on 100% of browsers including iOS Safari & strict NAT)
+    // 1. Fast binary JPEG motion frames (~20 fps, zero base64/JSON overhead, reused canvas)
     sendRelayMotionFrame();
-    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 130);
+    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 50);
 
-    // 2. Also stream WebM/MP4 MediaRecorder chunks for smooth video + audio on MSE-capable browsers
+    // 2. Low-latency binary WebM MediaRecorder relay (250ms chunks with audio for MSE browsers)
     if (typeof MediaRecorder === 'undefined') return;
     const mimeCandidates = [
       'video/webm;codecs=vp8,opus',
@@ -236,46 +273,28 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     if (!chosenMime) return;
 
     try {
+      ws.send(JSON.stringify({ type: 'broadcaster:media_mime', streamId, mime: chosenMime }));
       const rec = new MediaRecorder(stream, {
         mimeType: chosenMime,
-        videoBitsPerSecond: 650_000,
+        videoBitsPerSecond: qualityPreset === '360p' ? 420_000 : qualityPreset === '480p' ? 680_000 : 950_000,
         audioBitsPerSecond: 64_000,
       });
       let sentInit = false;
-      rec.ondataavailable = async (ev) => {
-        if (!ev.data || ev.data.size === 0) return;
+      rec.ondataavailable = (ev) => {
+        if (!ev.data || ev.data.size === 0 || ev.data.size > 950_000) return;
         const activeWs = wsRef.current;
-        const sid = activeStreamIdRef.current;
-        if (!activeWs || activeWs.readyState !== WebSocket.OPEN || !sid) return;
-        if (ev.data.size > 950_000) return;
-        if (activeWs.bufferedAmount > 1_200_000) return;
-        try {
-          const b64 = await blobToBase64(ev.data);
-          if (!sentInit) {
-            sentInit = true;
-            activeWs.send(
-              JSON.stringify({
-                type: 'broadcaster:media_init',
-                streamId: sid,
-                mime: chosenMime,
-                data: b64,
-              })
-            );
-          } else {
-            activeWs.send(
-              JSON.stringify({
-                type: 'broadcaster:media_chunk',
-                streamId: sid,
-                data: b64,
-              })
-            );
-          }
-        } catch {}
+        if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
+        if (!sentInit) {
+          sentInit = true;
+          void sendBinaryWithPrefix(activeWs, WS_BIN_MSE_INIT, ev.data, 800_000);
+        } else {
+          void sendBinaryWithPrefix(activeWs, WS_BIN_MSE_CHUNK, ev.data, 500_000);
+        }
       };
-      rec.start(750);
+      rec.start(250);
       relayRecorderRef.current = rec;
     } catch {}
-  }, [stopRelayStreaming, sendRelayMotionFrame]);
+  }, [qualityPreset, stopRelayStreaming, sendRelayMotionFrame, sendBinaryWithPrefix]);
 
   useEffect(() => {
     startRelayStreamingRef.current = startRelayStreaming;
@@ -813,8 +832,11 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         description: description.trim(),
         categoryId,
         visibility,
+        showOnHome,
         allowChat,
         allowLikes,
+        allowReactions,
+        allowedReactions,
         qualityPreset,
         deviceType: deviceKind,
       });
@@ -941,6 +963,24 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         }
         if (msg.type === 'live:reaction' && typeof msg.likesCount === 'number') {
           setLikesCount(msg.likesCount);
+          return;
+        }
+        if (msg.type === 'live:emoji_reaction' && msg.emoji) {
+          const id = String(msg.id || `${Date.now()}-${Math.random()}`);
+          const item: FloatingReactionItem = {
+            id,
+            emoji: String(msg.emoji),
+            rightPct: 6 + Math.floor(Math.random() * 24),
+            swayPx: (Math.random() > 0.5 ? 1 : -1) * (10 + Math.floor(Math.random() * 18)),
+          };
+          setFloatingReactions((prev) => [...prev.slice(-24), item]);
+          window.setTimeout(() => {
+            setFloatingReactions((prev) => prev.filter((r) => r.id !== id));
+          }, 2700);
+          return;
+        }
+        if (msg.type === 'chat:deleted' && msg.messageId) {
+          setChatMessages((prev) => prev.filter((m) => m.id !== msg.messageId));
           return;
         }
         if (msg.type === 'chat:message' && msg.message) {
@@ -1275,6 +1315,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       </span>
                     </div>
                   )}
+
+                  {/* Viewer Floating Emoji Reactions Overlay on Host Preview */}
+                  <FloatingReactionsOverlay items={floatingReactions} />
                 </div>
 
                 {/* Camera / Mic Control Strip */}
@@ -1352,17 +1395,81 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                   </div>
 
                   {stage === 'live' && (
-                    <button
-                      type="button"
-                      onClick={() => setShowEndConfirm(true)}
-                      disabled={endingBusy}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
-                    >
-                      {endingBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-3.5 h-3.5 fill-current" />}
-                      <span>{isEn ? 'End Live' : 'پایان پخش زنده'}</span>
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowReactionSettings((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                          showReactionSettings ? 'bg-rose-600/20 border-rose-500 text-rose-500' : cardBg
+                        }`}
+                        title={isEn ? 'Configure reactions' : 'تنظیم ری‌اکت‌ها'}
+                      >
+                        <Smile className="w-4 h-4" />
+                        <span className="hidden sm:inline">{isEn ? 'Reactions' : 'ری‌اکت‌ها'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowEndConfirm(true)}
+                        disabled={endingBusy}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                      >
+                        {endingBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-3.5 h-3.5 fill-current" />}
+                        <span>{isEn ? 'End Live' : 'پایان پخش زنده'}</span>
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {/* Live Reaction Customization Bar (Editable mid-broadcast!) */}
+                {stage === 'live' && showReactionSettings && (
+                  <div className={`p-3 rounded-xl border space-y-2.5 ${cardBg}`}>
+                    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={allowReactions}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setAllowReactions(next);
+                            if (activeStreamIdRef.current) {
+                              void updateLiveStreamApi(activeStreamIdRef.current, { allowReactions: next });
+                            }
+                          }}
+                          className="accent-rose-600 w-4 h-4"
+                        />
+                        <span>{isEn ? 'Allow viewer emoji reactions' : 'فعال بودن ری‌اکت ایموجی برای بینندگان'}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeStreamIdRef.current) {
+                            void updateLiveStreamApi(activeStreamIdRef.current, {
+                              allowReactions,
+                              allowedReactions,
+                            });
+                          }
+                          setShowReactionSettings(false);
+                        }}
+                        className="px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        {isEn ? 'Apply' : 'اعمال'}
+                      </button>
+                    </div>
+                    {allowReactions && (
+                      <ReactionPicker
+                        selected={allowedReactions}
+                        onChange={(next) => {
+                          setAllowedReactions(next);
+                          if (activeStreamIdRef.current) {
+                            void updateLiveStreamApi(activeStreamIdRef.current, { allowedReactions: next });
+                          }
+                        }}
+                        isLightMode={isLightMode}
+                        isEn={isEn}
+                      />
+                    )}
+                  </div>
+                )}
 
                 {/* Device Selector Card (Laptop / External USB Camera & Mic + Mobile multi-lens) */}
                 <div className={`p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-2 gap-3 ${cardBg}`}>
@@ -1475,6 +1582,16 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                           <span className={isLightMode ? 'text-slate-700' : 'text-zinc-300'}>
                             {msg.text}
                           </span>
+                          {msg.ipAddress && (
+                            <span
+                              dir="ltr"
+                              className={`ms-1.5 inline-block px-1.5 py-0.2 rounded font-mono text-[9px] ${
+                                isLightMode ? 'bg-slate-200/80 text-slate-600' : 'bg-white/10 text-zinc-400'
+                              }`}
+                            >
+                              {msg.ipAddress}
+                            </span>
+                          )}
                         </div>
                       ))
                     )}
@@ -1608,6 +1725,18 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
 
                   <div className={`p-2.5 rounded-xl border space-y-2 text-xs ${cardBg}`}>
                     <label className="flex items-center justify-between cursor-pointer">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Globe className="w-3.5 h-3.5 text-emerald-500" />
+                        <span>{isEn ? 'Show on homepage' : 'نمایش در صفحه اصلی'}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={showOnHome}
+                        onChange={(e) => setShowOnHome(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between cursor-pointer">
                       <span>{isEn ? 'Allow live chat' : 'فعال بودن چت زنده'}</span>
                       <input
                         type="checkbox"
@@ -1626,6 +1755,31 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       />
                     </label>
                     <label className="flex items-center justify-between cursor-pointer">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Smile className="w-3.5 h-3.5 text-amber-500" />
+                        <span>{isEn ? 'Allow emoji reactions' : 'فعال بودن ری‌اکت روی ویدیو'}</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={allowReactions}
+                        onChange={(e) => setAllowReactions(e.target.checked)}
+                        className="accent-rose-600 w-4 h-4"
+                      />
+                    </label>
+                    {allowReactions && (
+                      <div className="pt-1 border-t border-white/10">
+                        <div className={`text-[10px] font-semibold mb-1.5 ${mutedText}`}>
+                          {isEn ? 'Select allowed reaction emojis:' : 'انتخاب ایموجی‌های مجاز برای ری‌اکت:'}
+                        </div>
+                        <ReactionPicker
+                          selected={allowedReactions}
+                          onChange={setAllowedReactions}
+                          isLightMode={isLightMode}
+                          isEn={isEn}
+                        />
+                      </div>
+                    )}
+                    <label className="flex items-center justify-between cursor-pointer pt-1 border-t border-white/10">
                       <span>{isEn ? 'Record replay locally' : 'ضبط نسخه بازپخش روی دستگاه'}</span>
                       <input
                         type="checkbox"

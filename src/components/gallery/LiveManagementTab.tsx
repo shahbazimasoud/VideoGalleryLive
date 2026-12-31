@@ -20,13 +20,19 @@ import {
   MessageSquare,
   Loader2,
   X,
+  EyeOff,
+  Smile,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
+  DEFAULT_LIVE_REACTIONS,
   deleteLiveStreamApi,
+  deleteManageLiveCommentApi,
   endLiveStreamApi,
+  fetchManageLiveComments,
   fetchManageLiveStreams,
   formatLiveDuration,
+  LiveChatMessageDto,
   LiveManageStats,
   LiveStreamDto,
   LiveStreamVisibility,
@@ -36,6 +42,7 @@ import { formatPersianDate } from '../../services/galleryApi';
 import { ActionMenuPortal, ActionMenuItem } from '../common/ActionMenuPortal';
 import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmModal';
 import { LiveStreamViewerModal } from './LiveStreamViewerModal';
+import { ReactionPicker } from './LiveReactions';
 import { AppToastMessage } from '../common/AppToast';
 
 interface LiveManagementTabProps {
@@ -66,6 +73,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     endedCount: 0,
     totalViews: 0,
     totalLikes: 0,
+    totalComments: 0,
     peakViewers: 0,
   });
   const [canManageAll, setCanManageAll] = useState(false);
@@ -80,10 +88,19 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     title: '',
     description: '',
     visibility: 'public' as LiveStreamVisibility,
+    showOnHome: true,
     allowChat: true,
     allowLikes: true,
+    allowReactions: true,
+    allowedReactions: [...DEFAULT_LIVE_REACTIONS],
   });
   const [savingEdit, setSavingEdit] = useState(false);
+
+  const [commentsStream, setCommentsStream] = useState<LiveStreamDto | null>(null);
+  const [commentsList, setCommentsList] = useState<LiveChatMessageDto[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentSearch, setCommentSearch] = useState('');
+  const [deletingCommentId, setDeletingCommentId] = useState<string | null>(null);
 
   const [endingStream, setEndingStream] = useState<LiveStreamDto | null>(null);
   const [endingBusy, setEndingBusy] = useState(false);
@@ -141,10 +158,78 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       title: stream.title,
       description: stream.description || '',
       visibility: stream.visibility,
+      showOnHome: stream.showOnHome !== false,
       allowChat: stream.allowChat,
       allowLikes: stream.allowLikes,
+      allowReactions: stream.allowReactions !== false,
+      allowedReactions: stream.allowedReactions?.length ? [...stream.allowedReactions] : [...DEFAULT_LIVE_REACTIONS],
     });
   };
+
+  const handleToggleShowOnHome = async (stream: LiveStreamDto) => {
+    const next = stream.showOnHome === false;
+    try {
+      const res = await updateLiveStreamApi(stream.id, { showOnHome: next });
+      setStreams((prev) => prev.map((s) => (s.id === res.stream.id ? res.stream : s)));
+      onNotify(
+        'success',
+        next
+          ? isEn ? 'Broadcast is now visible on homepage.' : 'نمایش این پخش زنده در صفحه اصلی فعال شد.'
+          : isEn ? 'Broadcast hidden from homepage.' : 'نمایش این پخش زنده در صفحه اصلی غیرفعال شد.'
+      );
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to update homepage visibility.' : 'خطا در تغییر نمایش در صفحه اصلی.'));
+    }
+  };
+
+  const openCommentsModal = async (stream: LiveStreamDto) => {
+    setCommentsStream(stream);
+    setCommentSearch('');
+    setCommentsLoading(true);
+    try {
+      const res = await fetchManageLiveComments(stream.id);
+      setCommentsList(res.comments || []);
+      setCommentsStream(res.stream);
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to load comments.' : 'خطا در دریافت کامنت‌ها.'));
+    } finally {
+      setCommentsLoading(false);
+    }
+  };
+
+  const handleDeleteComment = async (msgId: string) => {
+    if (!commentsStream) return;
+    setDeletingCommentId(msgId);
+    try {
+      await deleteManageLiveCommentApi(commentsStream.id, msgId);
+      setCommentsList((prev) => prev.filter((c) => c.id !== msgId));
+      setStreams((prev) =>
+        prev.map((s) =>
+          s.id === commentsStream.id
+            ? { ...s, commentsCount: Math.max(0, (s.commentsCount || 0) - 1) }
+            : s
+        )
+      );
+      setStats((prev) => ({
+        ...prev,
+        totalComments: Math.max(0, (prev.totalComments || 0) - 1),
+      }));
+      onNotify('success', isEn ? 'Comment deleted.' : 'کامنت حذف شد.');
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to delete comment.' : 'خطا در حذف کامنت.'));
+    } finally {
+      setDeletingCommentId(null);
+    }
+  };
+
+  const filteredComments = useMemo(() => {
+    const q = commentSearch.trim().toLowerCase();
+    if (!q) return commentsList;
+    return commentsList.filter((c) => {
+      const hay = `${c.senderName} ${c.text} ${c.ipAddress || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [commentsList, commentSearch]);
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,8 +244,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         title: editForm.title.trim(),
         description: editForm.description.trim(),
         visibility: editForm.visibility,
+        showOnHome: editForm.showOnHome,
         allowChat: editForm.allowChat,
         allowLikes: editForm.allowLikes,
+        allowReactions: editForm.allowReactions,
+        allowedReactions: editForm.allowedReactions,
       });
       setStreams((prev) => prev.map((s) => (s.id === res.stream.id ? res.stream : s)));
       setEditingStream(null);
@@ -240,6 +328,23 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         : isEn ? 'View Details' : 'مشاهده جزئیات',
       icon: Play,
       onClick: () => setViewingStream(stream),
+    },
+    {
+      id: 'comments',
+      label: isEn
+        ? `View Comments (${stream.commentsCount || 0})`
+        : `مشاهده کامنت‌ها (${stream.commentsCount || 0})`,
+      icon: MessageSquare,
+      onClick: () => void openCommentsModal(stream),
+    },
+    {
+      id: 'toggle-home',
+      label:
+        stream.showOnHome === false
+          ? isEn ? 'Show on Homepage' : 'فعال کردن نمایش در صفحه اصلی'
+          : isEn ? 'Hide from Homepage' : 'غیرفعال کردن نمایش در صفحه اصلی',
+      icon: stream.showOnHome === false ? Eye : EyeOff,
+      onClick: () => void handleToggleShowOnHome(stream),
     },
     {
       id: 'copy',
@@ -346,7 +451,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
           </div>
         </div>
 
-        <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t ${isLightMode ? 'border-slate-200/80' : 'border-white/10'}`}>
+        <div className={`grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t ${isLightMode ? 'border-slate-200/80' : 'border-white/10'}`}>
           <div>
             <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Broadcasts' : 'کل پخش‌های زنده'}</div>
             <div className="text-lg font-extrabold tabular-nums mt-0.5">
@@ -375,6 +480,12 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
             <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Likes' : 'کل لایک‌ها'}</div>
             <div className="text-lg font-extrabold tabular-nums mt-0.5">
               {stats.totalLikes.toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+            </div>
+          </div>
+          <div>
+            <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Comments' : 'کل کامنت‌ها'}</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {(stats.totalComments || 0).toLocaleString(isEn ? 'en-US' : 'fa-IR')}
             </div>
           </div>
         </div>
@@ -529,6 +640,12 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                                 <MessageSquare className="w-3 h-3" />
                                 <span>{stream.allowChat ? (isEn ? 'Chat on' : 'چت فعال') : isEn ? 'Chat off' : 'چت بسته'}</span>
                               </span>
+                              {stream.showOnHome === false && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-500 font-semibold text-[10px]">
+                                  <EyeOff className="w-3 h-3" />
+                                  <span>{isEn ? 'Hidden on Home' : 'مخفی از صفحه اصلی'}</span>
+                                </span>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -580,6 +697,15 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                             <Heart className="w-3 h-3 text-rose-500" />
                             {stream.likesCount}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => void openCommentsModal(stream)}
+                            className="inline-flex items-center gap-1 hover:text-rose-500 transition cursor-pointer"
+                            title={isEn ? 'Read all comments' : 'مشاهده همه کامنت‌ها'}
+                          >
+                            <MessageSquare className="w-3 h-3 text-sky-500" />
+                            <span>{stream.commentsCount || 0}</span>
+                          </button>
                         </div>
                       </td>
 
@@ -686,6 +812,15 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                 <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
                   <input
                     type="checkbox"
+                    checked={editForm.showOnHome}
+                    onChange={(e) => setEditForm({ ...editForm, showOnHome: e.target.checked })}
+                    className="rounded accent-rose-600"
+                  />
+                  <span>{isEn ? 'Show on homepage' : 'نمایش در صفحه اصلی'}</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
                     checked={editForm.allowChat}
                     onChange={(e) => setEditForm({ ...editForm, allowChat: e.target.checked })}
                     className="rounded accent-rose-600"
@@ -701,7 +836,32 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                   />
                   <span>{isEn ? 'Allow likes' : 'فعال بودن لایک'}</span>
                 </label>
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.allowReactions}
+                    onChange={(e) => setEditForm({ ...editForm, allowReactions: e.target.checked })}
+                    className="rounded accent-rose-600"
+                  />
+                  <span className="inline-flex items-center gap-1">
+                    <Smile className="w-3.5 h-3.5 text-amber-500" />
+                    <span>{isEn ? 'Allow reactions' : 'فعال بودن ری‌اکت‌ها'}</span>
+                  </span>
+                </label>
               </div>
+              {editForm.allowReactions && (
+                <div className="pt-2 border-t border-white/10 space-y-1.5">
+                  <div className={`text-[11px] font-semibold ${mutedCls}`}>
+                    {isEn ? 'Allowed reaction emojis:' : 'ایموجی‌های مجاز ری‌اکت:'}
+                  </div>
+                  <ReactionPicker
+                    selected={editForm.allowedReactions}
+                    onChange={(next) => setEditForm({ ...editForm, allowedReactions: next })}
+                    isLightMode={isLightMode}
+                    isEn={isEn}
+                  />
+                </div>
+              )}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
                 <button
                   type="button"
@@ -723,6 +883,134 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Read & Manage All Comments Modal (with commenter IP addresses) */}
+      {commentsStream && typeof document !== 'undefined' && createPortal(
+        <div
+          dir={isRtl ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setCommentsStream(null);
+          }}
+        >
+          <div className={`w-full max-w-2xl max-h-[85vh] rounded-2xl border shadow-2xl overflow-hidden flex flex-col ${surfaceCls}`}>
+            <div className={`px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0 ${isLightMode ? 'border-slate-200' : 'border-white/10'}`}>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4 text-sky-500 shrink-0" />
+                  <span className="truncate">
+                    {isEn ? `Comments: ${commentsStream.title}` : `کامنت‌های «${commentsStream.title}»`}
+                  </span>
+                </h3>
+                <p className={`text-[11px] mt-0.5 ${mutedCls}`}>
+                  {isEn
+                    ? `${commentsList.length} total messages with sender IP addresses`
+                    : `${commentsList.length} پیام ثبت‌شده همراه با آدرس IP ارسال‌کننده`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCommentsStream(null)}
+                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
+                  isLightMode ? 'hover:bg-slate-100' : 'hover:bg-white/10'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className={`px-5 py-3 border-b flex items-center gap-2 shrink-0 ${isLightMode ? 'border-slate-200 bg-slate-50/70' : 'border-white/10 bg-white/[0.02]'}`}>
+              <div className="relative flex-1">
+                <Search className={`w-3.5 h-3.5 absolute top-1/2 -translate-y-1/2 start-3 ${mutedCls}`} />
+                <input
+                  type="text"
+                  value={commentSearch}
+                  onChange={(e) => setCommentSearch(e.target.value)}
+                  placeholder={isEn ? 'Search user, text, or IP...' : 'جستجو در نام کاربر، متن پیام یا آدرس IP...'}
+                  className={`w-full h-9 ps-9 pe-3 rounded-xl border text-xs focus:outline-none ${inputCls}`}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void openCommentsModal(commentsStream)}
+                className={`h-9 px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1 cursor-pointer ${
+                  isLightMode ? 'bg-white border-slate-300 hover:bg-slate-50' : 'bg-white/5 border-white/15 hover:bg-white/10'
+                }`}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${commentsLoading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{isEn ? 'Refresh' : 'بروزرسانی'}</span>
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5">
+              {commentsLoading ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2">
+                  <Loader2 className="w-6 h-6 animate-spin text-rose-500" />
+                  <span className={`text-xs ${mutedCls}`}>{isEn ? 'Loading comments...' : 'در حال دریافت کامنت‌ها...'}</span>
+                </div>
+              ) : filteredComments.length === 0 ? (
+                <div className={`py-12 text-center text-xs ${mutedCls}`}>
+                  {commentsList.length === 0
+                    ? isEn ? 'No comments have been posted yet.' : 'هنوز هیچ کامنتی ثبت نشده است.'
+                    : isEn ? 'No matching comments found.' : 'کامنتی با این جستجو پیدا نشد.'}
+                </div>
+              ) : (
+                filteredComments.map((c) => (
+                  <div
+                    key={c.id}
+                    className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${
+                      isLightMode ? 'bg-slate-50/70 border-slate-200' : 'bg-white/[0.03] border-white/10'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-1 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className={`font-bold ${c.isHost ? 'text-rose-500' : ''}`}>
+                          {c.senderName}
+                        </span>
+                        {c.isHost && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-bold">
+                            {isEn ? 'HOST' : 'میزبان'}
+                          </span>
+                        )}
+                        <span
+                          dir="ltr"
+                          className={`px-2 py-0.5 rounded-md font-mono text-[10px] border ${
+                            isLightMode
+                              ? 'bg-white border-slate-300 text-slate-700'
+                              : 'bg-slate-950/70 border-white/15 text-sky-300'
+                          }`}
+                        >
+                          IP: {c.ipAddress || '—'}
+                        </span>
+                        <span className={`text-[10px] ${mutedCls}`}>
+                          {formatPersianDate(c.createdAt, isEn)}
+                        </span>
+                      </div>
+                      <p className={`text-xs sm:text-sm leading-relaxed break-words ${isLightMode ? 'text-slate-800' : 'text-slate-200'}`}>
+                        {c.text}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingCommentId === c.id}
+                      onClick={() => void handleDeleteComment(c.id)}
+                      className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/15 transition cursor-pointer shrink-0 disabled:opacity-40"
+                      title={isEn ? 'Delete comment' : 'حذف کامنت'}
+                    >
+                      {deletingCommentId === c.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>,
         document.body
