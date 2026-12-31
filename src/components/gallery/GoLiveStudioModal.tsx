@@ -334,7 +334,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           mimeType: chosen.mime,
           videoBitsPerSecond: qualityPreset === '360p' ? 420_000 : qualityPreset === '480p' ? 750_000 : 1_100_000,
           audioBitsPerSecond: 64_000,
-        });
+          videoKeyFrameIntervalDuration: 2000,
+        } as MediaRecorderOptions);
         let resolveStopped: (() => void) | null = null;
         serverRecordStoppedPromiseRef.current = new Promise<void>((resolve) => {
           resolveStopped = resolve;
@@ -343,16 +344,17 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           if (!ev.data || ev.data.size === 0) return;
           const activeWs = wsRef.current;
           if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
-          void sendBinaryWithPrefix(activeWs, WS_BIN_RECORD_CHUNK, ev.data, 1_800_000);
+          // Synchronous Blob send preserves strict WebM chunk ordering without dropping bytes
+          activeWs.send(new Blob([new Uint8Array([WS_BIN_RECORD_CHUNK]), ev.data]));
         };
         rec.onstop = () => {
           resolveStopped?.();
         };
-        rec.start(1000);
+        rec.start(500);
         serverRecorderRef.current = rec;
       } catch {}
     },
-    [qualityPreset, sendBinaryWithPrefix]
+    [qualityPreset]
   );
 
   const clearTimersAndWs = useCallback(() => {
@@ -1428,9 +1430,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     autoPlay
                     muted
                     playsInline
-                    className={`w-full h-full object-cover ${cameraOff ? 'opacity-0' : 'opacity-100'} ${
-                      deviceKind === 'mobile' && facingMode === 'user' && !screenSharing ? 'scale-x-[-1]' : ''
-                    }`}
+                    className={`w-full h-full object-cover ${cameraOff ? 'opacity-0' : 'opacity-100'}`}
                   />
 
                   {!previewReady && !mediaError && (

@@ -10,9 +10,30 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.6';
+export const APP_VERSION = '1.34.7';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.7',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'همگام‌سازی فوری پخش زنده بر اساس GOP، Resync خودکار و رفع آینه‌ای بودن پیش‌نمایش دوربین',
+    title_en: 'GOP-Aligned Live Sync/Resync, Ordered Low-Latency Streaming & Un-Mirrored Camera Preview',
+    changes: [
+      'ارسال آنی چانک‌های ویدیویی پخش زنده در سرور همراه با ردیابی دقیق GOP و کلاسترهای WebM (حتی اگر نشانه کلاستر بین دو چانک شکسته شود) برای شروع سریع و تمیز بینندگان جدید',
+      'افزودن مکانیزم live:resync و بافر همگام‌سازی هوشمند برای بازنشانی تمیز بینندگان کند روی کی‌فریم بعدی به‌جای حذف داده میانی و یخ‌زدن تصویر',
+      'ارسال هم‌زمان (Synchronous) چانک‌های Blob با فاصله ۵۰۰ میلی‌ثانیه و کی‌فریم ۲ ثانیه‌ای در استودیو پخش زنده برای حفظ ترتیب دقیق بایت‌های WebM',
+      'بهبود پخش‌کننده MSE با بافر شروع کوتاه‌تر (~۱.۲ تا ۲ ثانیه)، همگام‌سازی نرم ۱.۱x در صورت عقب افتادن و پاک‌سازی بازه قدیمی بافر پیش از افزودن چانک جدید',
+      'رفع حالت آینه‌ای (scale-x-[-1]) در پیش‌نمایش دوربین استودیو پخش زنده تا جهت حرکت دوربین در پیش‌نمایش با پخش واقعی مطابقت داشته باشد',
+    ],
+    changes_en: [
+      'Forwarded live WebM/MP4 chunks immediately on the server while tracking the latest GOP/Cluster boundary (including markers split across chunk boundaries) for clean late-joiner starts',
+      'Added per-viewer sync state and live:resync recovery so slow viewers cleanly reset to the next keyframe GOP instead of dropping mid-stream bytes',
+      'Switched Go Live Studio recorder to synchronous ordered Blob sends, 500ms timeslice, and 2s keyframe interval (videoKeyFrameIntervalDuration)',
+      'Tightened viewer MSE latency with ~1.2s start gate, smooth 1.1x catch-up above 3.5s lag, 6s drift jump guard, remove-before-append trimming, and 2-byte binary header guard',
+      'Removed mirrored preview transform (scale-x-[-1]) from the host camera preview so left/right motion matches the actual broadcast',
+    ],
+  },
   {
     version: '1.34.6',
     releaseDate: '2026-12-31',

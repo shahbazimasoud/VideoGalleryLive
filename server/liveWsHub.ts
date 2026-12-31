@@ -22,6 +22,7 @@ import {
   toPublicChatMessage,
   toPublicLiveDto,
   verifyBroadcasterKey,
+  ViewerSession,
 } from './liveService';
 
 // Binary WS relay packet magic bytes (eliminates base64 + JSON overhead for ~33% faster live video)
@@ -44,8 +45,48 @@ interface ExtendedWs extends WebSocket {
   isSuperAdmin?: boolean;
 }
 
+interface SyncState {
+  synced: boolean;
+  needsReset: boolean;
+}
+
 let wss: WebSocketServer | null = null;
 const lobbyClients = new Set<ExtendedWs>();
+const syncStates = new WeakMap<ViewerSession, SyncState>();
+
+function getSyncState(viewer: ViewerSession): SyncState {
+  let st = syncStates.get(viewer);
+  if (!st) {
+    st = { synced: false, needsReset: false };
+    syncStates.set(viewer, st);
+  }
+  return st;
+}
+
+function resetRoomLiveBuffers(room: ActiveRoomRuntime): void {
+  room.webmInitSegment = null;
+  room.webmPendingBytes = Buffer.alloc(0);
+  room.liveClusterRing = [];
+  room.liveGop = [];
+  room.liveGopBytes = 0;
+  room.liveTail = Buffer.alloc(0);
+}
+
+function syncViewer(room: ActiveRoomRuntime, viewer: ViewerSession, streamId: string): boolean {
+  if (!viewer.relaySubscribed || viewer.ws.readyState !== WebSocket.OPEN) return false;
+  if (!room.relayMime || !room.webmInitSegment || room.liveGop.length === 0) return false;
+  const st = getSyncState(viewer);
+  if (st.needsReset) {
+    safeSend(viewer.ws, { type: 'live:resync', streamId });
+    st.needsReset = false;
+  }
+  safeSend(viewer.ws, { type: 'live:media_mime', streamId, mime: room.relayMime });
+  safeSendBinary(viewer.ws, room.webmInitSegment, 1_500_000);
+  const gopPacket = Buffer.concat([Buffer.from([WS_BIN_MSE_CHUNK]), ...room.liveGop]);
+  safeSendBinary(viewer.ws, gopPacket, 4_000_000);
+  st.synced = true;
+  return true;
+}
 
 function extractWsClientIp(req: http.IncomingMessage): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -194,9 +235,7 @@ export function notifyStreamEnded(streamId: string): void {
     room.relayInitBuffer = null;
     room.relayRecentBuffers = [];
     room.latestLiveFrameBuffer = null;
-    room.webmInitSegment = null;
-    room.webmPendingBytes = Buffer.alloc(0);
-    room.liveClusterRing = [];
+    resetRoomLiveBuffers(room);
     room.viewers.clear();
   }
 }
@@ -231,9 +270,7 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
       room.relayRecentChunks = [];
       room.relayInitBuffer = null;
       room.relayRecentBuffers = [];
-      room.webmInitSegment = null;
-      room.webmPendingBytes = Buffer.alloc(0);
-      room.liveClusterRing = [];
+      resetRoomLiveBuffers(room);
       finalizeRecording(streamId);
       broadcastRoomEvent(streamId, { type: 'broadcaster:offline', streamId }, ws);
       broadcastRoomStats(streamId);
@@ -353,22 +390,27 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           return;
         }
         if (kind === WS_BIN_RECORD_CHUNK) {
-          // Single-encoder pipeline: write chunk to disk for permanent replay AND feed server-buffered live clusters
+          // Single-encoder pipeline: write chunk to disk for replay AND forward live bytes immediately with GOP sync
           const rawChunk = buf.subarray(1);
           appendRecordingChunk(ws.streamId, rawChunk);
-          const { initPacket, clusterPackets } = ingestRecordingChunkForLive(room, rawChunk, room.relayMime);
-          if (initPacket && room.relayMime) {
-            for (const viewer of room.viewers.values()) {
-              if (!viewer.relaySubscribed) continue;
-              safeSend(viewer.ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
-              safeSendBinary(viewer.ws, initPacket, 1_500_000);
+          const { livePacket } = ingestRecordingChunkForLive(room, rawChunk, room.relayMime);
+          if (!livePacket) return;
+          for (const viewer of room.viewers.values()) {
+            if (!viewer.relaySubscribed || viewer.ws.readyState !== WebSocket.OPEN) continue;
+            const st = getSyncState(viewer);
+            if (!st.synced) {
+              // Wait until a previously overloaded viewer's socket buffer drains before sending a full GOP resync
+              if (st.needsReset && viewer.ws.bufferedAmount > 1_000_000) continue;
+              syncViewer(room, viewer, ws.streamId);
+              continue;
             }
-          }
-          for (const clusterPkt of clusterPackets) {
-            for (const viewer of room.viewers.values()) {
-              if (!viewer.relaySubscribed) continue;
-              safeSendBinary(viewer.ws, clusterPkt, 2_500_000);
+            if (viewer.ws.bufferedAmount > 2_500_000) {
+              // Reset slow viewer to the next clean GOP instead of dropping mid-stream WebM bytes
+              st.synced = false;
+              st.needsReset = true;
+              continue;
             }
+            safeSendBinary(viewer.ws, livePacket, 4_000_000);
           }
           return;
         }
@@ -479,9 +521,12 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (/^video\/(webm|mp4)/i.test(mime)) {
           room.relayMime = mime;
         }
-        room.webmInitSegment = null;
-        room.webmPendingBytes = Buffer.alloc(0);
-        room.liveClusterRing = [];
+        resetRoomLiveBuffers(room);
+        for (const viewer of room.viewers.values()) {
+          const st = getSyncState(viewer);
+          st.synced = false;
+          st.needsReset = true;
+        }
         openRecordingStream(ws.streamId, mime, ext);
         return;
       }
@@ -693,15 +738,15 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || !viewer) return;
         viewer.relaySubscribed = true;
         viewer.mseActive = false;
-        // Primary smooth path: send server-buffered WebM init header + last ~6 complete clusters (~4–6s smooth buffer)
-        if (room.relayMime && room.webmInitSegment) {
-          safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
-          safeSendBinary(ws, room.webmInitSegment, 1_500_000);
-          const prefill = room.liveClusterRing.slice(-6);
-          for (const clusterPkt of prefill) {
-            safeSendBinary(ws, clusterPkt, 2_500_000);
-          }
-        } else if (room.relayMime && room.relayInitBuffer) {
+        const st = getSyncState(viewer);
+        st.synced = false;
+        st.needsReset = false;
+        // Primary path: sync viewer cleanly from init segment + latest GOP (keyframe cluster)
+        if (syncViewer(room, viewer, ws.streamId)) {
+          notifyRelayDemand(room);
+          return;
+        }
+        if (room.relayMime && room.relayInitBuffer) {
           safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
           safeSendBinary(ws, room.relayInitBuffer, 700_000);
           for (const chunk of room.relayRecentBuffers) {
@@ -741,6 +786,9 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || !viewer) return;
         viewer.relaySubscribed = false;
         viewer.mseActive = false;
+        const st = getSyncState(viewer);
+        st.synced = false;
+        st.needsReset = false;
         notifyRelayDemand(room);
         return;
       }

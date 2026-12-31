@@ -324,46 +324,51 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     const sb = sourceBufferRef.current;
     const ms = mediaSourceRef.current;
     if (!sb || !ms || ms.readyState !== 'open' || sb.updating) return;
+
+    const vid = mseVideoRef.current;
+    // Trim old buffered range before appending so SourceBuffer stays lean on long streams
+    if (vid && vid.buffered && vid.buffered.length > 0) {
+      const start = vid.buffered.start(0);
+      const end = vid.buffered.end(vid.buffered.length - 1);
+      if (end - start > 40) {
+        try {
+          sb.remove(start, end - 15);
+          return;
+        } catch {}
+      }
+    }
+
     if (mseQueueRef.current.length === 0) return;
 
     const nextChunk = mseQueueRef.current.shift()!;
     try {
       sb.appendBuffer(nextChunk as unknown as BufferSource);
-      const vid = mseVideoRef.current;
       if (vid && vid.buffered && vid.buffered.length > 0) {
         const start = vid.buffered.start(0);
         const end = vid.buffered.end(vid.buffered.length - 1);
-        const bufferedAhead = end - vid.currentTime;
 
-        // Smooth buffered live playback: wait until ~2.2s buffered before starting (max 3.2s fallback)
+        // Start playback quickly once ~1.2s is buffered (max 2.5s fallback)
         if (!mseStartedRef.current) {
-          if (end - start >= 2.2) {
-            // Start cleanly ~4–5s behind live edge when prefill is already larger
-            if (end - start > 6.5) {
-              try {
-                vid.currentTime = Math.max(start, end - 5.0);
-              } catch {}
-            }
+          if (end - start >= 1.2) {
+            try {
+              vid.currentTime = Math.max(start, end - 1.5);
+            } catch {}
             tryStartMsePlayback();
           } else if (mseStartTimerRef.current === null) {
             mseStartTimerRef.current = window.setTimeout(() => {
               mseStartTimerRef.current = null;
               tryStartMsePlayback();
-            }, 3200);
+            }, 2500);
           }
         } else {
-          // Only jump forward if viewer drifted way behind live edge (e.g. backgrounded tab)
-          if (bufferedAhead > 18) {
+          // Gentle live-edge catch-up: 1.1x speed above 3.5s lag, jump only above 6s lag
+          const behind = end - vid.currentTime;
+          if (behind > 6) {
             try {
-              vid.currentTime = Math.max(start, end - 5.0);
+              vid.currentTime = Math.max(start, end - 2);
             } catch {}
           }
-          // Gentle ring trim keeps RAM usage flat on multi-hour broadcasts
-          if (end - start > 42 && !sb.updating) {
-            try {
-              sb.remove(start, end - 18);
-            } catch {}
-          }
+          vid.playbackRate = behind > 3.5 ? 1.1 : 1;
           if (vid.paused) {
             tryStartMsePlayback();
           }
@@ -605,7 +610,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         // ---- Fast Binary Media Frame Path (zero base64/JSON overhead) ----
         if (ev.data instanceof ArrayBuffer) {
           const bytes = new Uint8Array(ev.data);
-          if (bytes.byteLength < 4) return;
+          if (bytes.byteLength < 2) return;
           const kind = bytes[0];
           const payload = bytes.subarray(1);
           if (kind === WS_BIN_FRAME_JPEG) {
@@ -709,6 +714,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           } else if (pendingIceRef.current.length < 40) {
             pendingIceRef.current.push(msg.candidate);
           }
+          return;
+        }
+        if (msg.type === 'live:resync') {
+          mseBrokenRef.current = false;
+          teardownMse();
           return;
         }
         if (msg.type === 'live:media_mime' && msg.mime) {
@@ -1265,8 +1275,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                             </div>
                             <p className="text-[11px] text-zinc-300/80 max-w-xs">
                               {isEn
-                                ? 'Playing with a short buffer delay (~5s) from the server.'
-                                : 'پخش با تاخیر کوتاه (~۵ ثانیه) از سرور برای جلوگیری از کندی و قطعی'}
+                                ? 'Playing with a short buffer (~2s) for smooth playback.'
+                                : 'پخش با بافر کوتاه (~۲ ثانیه) از سرور برای پخش روان و بدون قطعی'}
                             </p>
                             <button
                               type="button"
