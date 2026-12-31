@@ -55,6 +55,8 @@ import {
 } from '../../services/galleryApi';
 import { GalleryUploadModal } from './GalleryUploadModal';
 import { GoLiveStudioModal } from './GoLiveStudioModal';
+import { LiveManagementTab } from './LiveManagementTab';
+import { fetchLiveChannels, fetchManageLiveStreams, LiveManageStats } from '../../services/liveApi';
 import { VideoPlayerModal } from './VideoPlayerModal';
 import { buildOrderedCategoryList, formatIndentedCategoryLabel, getDescendantIdSet } from './categoryTree';
 import { useLanguage } from '../../i18n';
@@ -64,7 +66,7 @@ import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmMo
 import { ActionMenuPortal, ActionMenuItem } from '../common/ActionMenuPortal';
 import { AppToast, AppToastMessage } from '../common/AppToast';
 
-export type GalleryAdminSubTab = 'videos' | 'categories' | 'access';
+export type GalleryAdminSubTab = 'videos' | 'categories' | 'live' | 'access';
 
 interface GalleryManagementViewProps {
   isLightMode: boolean;
@@ -113,6 +115,9 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
   // Modals
   const [uploadOpen, setUploadOpen] = useState(false);
   const [goLiveOpen, setGoLiveOpen] = useState(false);
+  const [canGoLiveServer, setCanGoLiveServer] = useState(false);
+  const [liveRefreshSignal, setLiveRefreshSignal] = useState(0);
+  const [liveActiveCount, setLiveActiveCount] = useState(0);
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
   const [previewVideo, setPreviewVideo] = useState<VideoGalleryItemDto | null>(null);
 
@@ -246,6 +251,26 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
   useEffect(() => {
     void refreshCore();
   }, [refreshCore]);
+
+  useEffect(() => {
+    let active = true;
+    fetchLiveChannels()
+      .then((res) => {
+        if (!active) return;
+        setCanGoLiveServer(Boolean(res.canGoLive));
+      })
+      .catch(() => {});
+    fetchManageLiveStreams({ status: 'all' })
+      .then((res) => {
+        if (!active) return;
+        setLiveActiveCount(res.stats?.liveCount || 0);
+        if (res.canGoLive) setCanGoLiveServer(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [liveRefreshSignal]);
 
   const openEditVideo = (v: VideoGalleryItemDto) => {
     setEditVideoMaximized(false);
@@ -890,7 +915,7 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>{isEn ? 'Refresh' : 'بروزرسانی'}</span>
             </button>
-            {(permissions?.isSuperAdmin || permissions?.canUploadVideos) && (
+            {(permissions?.isSuperAdmin || permissions?.canUploadVideos || canGoLiveServer) && (
               <button
                 type="button"
                 onClick={() => setGoLiveOpen(true)}
@@ -1013,6 +1038,29 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
           <span>{isEn ? 'Categories & Units' : 'دسته‌بندی‌ها و واحدها'}</span>
         </button>
 
+        {(permissions?.isSuperAdmin || permissions?.canManageSettings || permissions?.canUploadVideos || canGoLiveServer) && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('live')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'live'
+                ? 'bg-rose-600 text-white'
+                : isLightMode
+                ? 'text-slate-600 hover:bg-slate-100'
+                : 'text-slate-300 hover:bg-white/5'
+            }`}
+          >
+            <Radio className={`w-3.5 h-3.5 ${liveActiveCount > 0 ? 'animate-pulse' : ''}`} />
+            <span>{isEn ? 'Live Broadcasts' : 'پخش‌های زنده'}</span>
+            {liveActiveCount > 0 && (
+              <span className="relative flex h-2 w-2 ms-0.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-85" />
+                <span className={`relative inline-flex rounded-full h-2 w-2 ${activeTab === 'live' ? 'bg-white' : 'bg-rose-500'}`} />
+              </span>
+            )}
+          </button>
+        )}
+
         {(permissions?.isSuperAdmin || permissions?.canManageSettings) && (
           <button
             type="button"
@@ -1030,6 +1078,20 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
           </button>
         )}
       </div>
+
+      {/* ================= TAB: LIVE BROADCASTS ================= */}
+      {activeTab === 'live' && (
+        <LiveManagementTab
+          isLightMode={isLightMode}
+          isRtl={isRtl}
+          isEn={isEn}
+          canGoLive={Boolean(permissions?.isSuperAdmin || permissions?.canUploadVideos || canGoLiveServer)}
+          refreshSignal={liveRefreshSignal}
+          onOpenGoLive={() => setGoLiveOpen(true)}
+          onNotify={showToast}
+          onStatsChange={(s: LiveManageStats) => setLiveActiveCount(s.liveCount)}
+        />
+      )}
 
       {/* ================= TAB: VIDEOS ================= */}
       {activeTab === 'videos' && (
@@ -2090,20 +2152,22 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
         isEn={isEn}
         defaultCategoryId={activeUploadCategory?.id}
         onClose={() => setGoLiveOpen(false)}
-        onStreamStarted={(s) =>
+        onStreamStarted={(s) => {
+          setLiveRefreshSignal((n) => n + 1);
           showToast(
             'success',
             isEn
               ? `Live broadcast "${s.title}" is now on air!`
               : `پخش زنده «${s.title}» با موفقیت شروع شد!`
-          )
-        }
-        onStreamEnded={() =>
+          );
+        }}
+        onStreamEnded={() => {
+          setLiveRefreshSignal((n) => n + 1);
           showToast(
             'info',
             isEn ? 'Live broadcast ended.' : 'پخش زنده پایان یافت.'
-          )
-        }
+          );
+        }}
       />
 
       <VideoPlayerModal

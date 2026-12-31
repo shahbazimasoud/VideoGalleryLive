@@ -1,0 +1,806 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Radio,
+  Search,
+  RefreshCw,
+  Play,
+  Square,
+  Pencil,
+  Trash2,
+  Link2,
+  Globe,
+  Lock,
+  Users,
+  Eye,
+  Heart,
+  Clock,
+  Smartphone,
+  Laptop,
+  MessageSquare,
+  Loader2,
+  X,
+} from 'lucide-react';
+import {
+  buildLiveShareUrl,
+  deleteLiveStreamApi,
+  endLiveStreamApi,
+  fetchManageLiveStreams,
+  formatLiveDuration,
+  LiveManageStats,
+  LiveStreamDto,
+  LiveStreamVisibility,
+  updateLiveStreamApi,
+} from '../../services/liveApi';
+import { formatPersianDate } from '../../services/galleryApi';
+import { ActionMenuPortal, ActionMenuItem } from '../common/ActionMenuPortal';
+import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmModal';
+import { LiveStreamViewerModal } from './LiveStreamViewerModal';
+import { AppToastMessage } from '../common/AppToast';
+
+interface LiveManagementTabProps {
+  isLightMode: boolean;
+  isRtl: boolean;
+  isEn: boolean;
+  canGoLive: boolean;
+  refreshSignal?: number;
+  onOpenGoLive: () => void;
+  onNotify: (type: AppToastMessage['type'], message: string) => void;
+  onStatsChange?: (stats: LiveManageStats) => void;
+}
+
+export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
+  isLightMode,
+  isRtl,
+  isEn,
+  canGoLive,
+  refreshSignal = 0,
+  onOpenGoLive,
+  onNotify,
+  onStatsChange,
+}) => {
+  const [streams, setStreams] = useState<LiveStreamDto[]>([]);
+  const [stats, setStats] = useState<LiveManageStats>({
+    total: 0,
+    liveCount: 0,
+    endedCount: 0,
+    totalViews: 0,
+    totalLikes: 0,
+    peakViewers: 0,
+  });
+  const [canManageAll, setCanManageAll] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'ended'>('all');
+  const [visFilter, setVisFilter] = useState<'all' | 'public' | 'internal'>('all');
+
+  const [viewingStream, setViewingStream] = useState<LiveStreamDto | null>(null);
+  const [editingStream, setEditingStream] = useState<LiveStreamDto | null>(null);
+  const [editForm, setEditForm] = useState({
+    title: '',
+    description: '',
+    visibility: 'public' as LiveStreamVisibility,
+    allowChat: true,
+    allowLikes: true,
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [endingStream, setEndingStream] = useState<LiveStreamDto | null>(null);
+  const [endingBusy, setEndingBusy] = useState(false);
+
+  const [deletingStream, setDeletingStream] = useState<LiveStreamDto | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
+  const loadStreams = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await fetchManageLiveStreams({ status: 'all' });
+      setStreams(data.streams || []);
+      setStats(data.stats);
+      setCanManageAll(Boolean(data.canManageAll));
+      onStatsChange?.(data.stats);
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to load live broadcasts.' : 'خطا در دریافت لیست پخش‌های زنده.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [isEn, onNotify, onStatsChange]);
+
+  useEffect(() => {
+    void loadStreams();
+  }, [loadStreams, refreshSignal]);
+
+  const filteredStreams = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return streams.filter((s) => {
+      if (statusFilter !== 'all' && s.status !== statusFilter) return false;
+      if (visFilter !== 'all' && s.visibility !== visFilter) return false;
+      if (q) {
+        const hay = `${s.title} ${s.description} ${s.categoryName} ${s.hostFullName} ${s.hostUsername}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [streams, search, statusFilter, visFilter]);
+
+  const handleCopyLink = async (stream: LiveStreamDto) => {
+    try {
+      await navigator.clipboard.writeText(buildLiveShareUrl(stream.id));
+      onNotify(
+        'success',
+        isEn ? 'Live broadcast link copied.' : 'لینک پخش زنده کپی شد.'
+      );
+    } catch {
+      onNotify('error', isEn ? 'Could not copy link.' : 'کپی لینک انجام نشد.');
+    }
+  };
+
+  const openEditModal = (stream: LiveStreamDto) => {
+    setEditingStream(stream);
+    setEditForm({
+      title: stream.title,
+      description: stream.description || '',
+      visibility: stream.visibility,
+      allowChat: stream.allowChat,
+      allowLikes: stream.allowLikes,
+    });
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStream) return;
+    if (!editForm.title.trim()) {
+      onNotify('error', isEn ? 'Title is required.' : 'عنوان پخش زنده الزامی است.');
+      return;
+    }
+    setSavingEdit(true);
+    try {
+      const res = await updateLiveStreamApi(editingStream.id, {
+        title: editForm.title.trim(),
+        description: editForm.description.trim(),
+        visibility: editForm.visibility,
+        allowChat: editForm.allowChat,
+        allowLikes: editForm.allowLikes,
+      });
+      setStreams((prev) => prev.map((s) => (s.id === res.stream.id ? res.stream : s)));
+      setEditingStream(null);
+      onNotify('success', isEn ? 'Live broadcast updated.' : 'مشخصات پخش زنده ذخیره شد.');
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to update broadcast.' : 'خطا در ذخیره تغییرات.'));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleConfirmEnd = async () => {
+    if (!endingStream) return;
+    setEndingBusy(true);
+    try {
+      const res = await endLiveStreamApi(endingStream.id);
+      setStreams((prev) => prev.map((s) => (s.id === res.stream.id ? res.stream : s)));
+      setStats((prev) => {
+        const next = {
+          ...prev,
+          liveCount: Math.max(0, prev.liveCount - 1),
+          endedCount: prev.endedCount + 1,
+        };
+        onStatsChange?.(next);
+        return next;
+      });
+      setEndingStream(null);
+      onNotify('info', isEn ? 'Live broadcast ended.' : 'پخش زنده پایان یافت.');
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to end broadcast.' : 'خطا در پایان دادن به پخش زنده.'));
+    } finally {
+      setEndingBusy(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingStream) return;
+    setDeletingBusy(true);
+    try {
+      await deleteLiveStreamApi(deletingStream.id);
+      const removed = deletingStream;
+      setStreams((prev) => prev.filter((s) => s.id !== removed.id));
+      setStats((prev) => {
+        const next = {
+          ...prev,
+          total: Math.max(0, prev.total - 1),
+          liveCount: removed.status === 'live' ? Math.max(0, prev.liveCount - 1) : prev.liveCount,
+          endedCount: removed.status === 'ended' ? Math.max(0, prev.endedCount - 1) : prev.endedCount,
+          totalViews: Math.max(0, prev.totalViews - (removed.totalViews || 0)),
+          totalLikes: Math.max(0, prev.totalLikes - (removed.likesCount || 0)),
+        };
+        onStatsChange?.(next);
+        return next;
+      });
+      setDeletingStream(null);
+      onNotify('success', isEn ? 'Live broadcast deleted.' : 'رکورد پخش زنده حذف شد.');
+    } catch (err: any) {
+      onNotify('error', err?.message || (isEn ? 'Failed to delete broadcast.' : 'خطا در حذف پخش زنده.'));
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
+
+  const surfaceCls = isLightMode
+    ? 'bg-white border-slate-200 text-slate-900 shadow-sm'
+    : 'bg-slate-900/70 border-white/10 text-slate-100';
+  const inputCls = isLightMode
+    ? 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400 focus:border-rose-500'
+    : 'bg-slate-950/70 border-white/15 text-white placeholder:text-slate-500 focus:border-rose-500';
+  const mutedCls = isLightMode ? 'text-slate-500' : 'text-slate-400';
+
+  const buildMenuItems = (stream: LiveStreamDto): ActionMenuItem[] => [
+    {
+      id: 'view',
+      label: stream.status === 'live'
+        ? isEn ? 'Watch Live' : 'تماشای پخش زنده'
+        : isEn ? 'View Details' : 'مشاهده جزئیات',
+      icon: Play,
+      onClick: () => setViewingStream(stream),
+    },
+    {
+      id: 'copy',
+      label: isEn ? 'Copy Share Link' : 'کپی لینک اشتراک‌گذاری',
+      icon: Link2,
+      onClick: () => void handleCopyLink(stream),
+    },
+    {
+      id: 'edit',
+      label: isEn ? 'Edit Details' : 'ویرایش مشخصات',
+      icon: Pencil,
+      onClick: () => openEditModal(stream),
+    },
+    ...(stream.status === 'live'
+      ? [
+          {
+            id: 'end',
+            label: isEn ? 'End Broadcast' : 'پایان دادن به پخش زنده',
+            icon: Square,
+            onClick: () => setEndingStream(stream),
+            danger: true,
+            dividerBefore: true,
+          },
+        ]
+      : []),
+    {
+      id: 'delete',
+      label: isEn ? 'Delete Permanently' : 'حذف دائمی',
+      icon: Trash2,
+      onClick: () => setDeletingStream(stream),
+      danger: true,
+      dividerBefore: stream.status !== 'live',
+    },
+  ];
+
+  const deleteChips: DeleteConfirmChip[] = deletingStream
+    ? [
+        {
+          label: `${isEn ? 'Channel' : 'کانال'}: ${deletingStream.categoryName}`,
+        },
+        {
+          label: `${isEn ? 'Status' : 'وضعیت'}: ${
+            deletingStream.status === 'live' ? (isEn ? 'Live' : 'در حال پخش') : isEn ? 'Ended' : 'پایان‌یافته'
+          }`,
+        },
+        {
+          label: `${isEn ? 'Views' : 'بازدید'}: ${deletingStream.totalViews || 0}`,
+          mono: true,
+        },
+      ]
+    : [];
+
+  return (
+    <div className="space-y-4">
+      {/* Header & Stats */}
+      <div className={`rounded-2xl border p-4 sm:p-5 space-y-4 ${surfaceCls}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-sm sm:text-base font-bold flex items-center gap-2">
+              <Radio className={`w-4 h-4 text-rose-500 ${stats.liveCount > 0 ? 'animate-pulse' : ''}`} />
+              <span>
+                {canManageAll
+                  ? isEn
+                    ? 'All Live Broadcasts'
+                    : 'مدیریت تمام پخش‌های زنده'
+                  : isEn
+                  ? 'My Live Broadcasts'
+                  : 'پخش‌های زنده اخیر من'}
+              </span>
+            </h2>
+            <p className={`text-xs ${mutedCls}`}>
+              {canManageAll
+                ? isEn
+                  ? 'View, edit, end active streams, or delete recent live broadcasts across all channels.'
+                  : 'مشاهده، ویرایش، پایان دادن به استریم فعال و حذف پخش‌های زنده اخیر در تمام کانال‌ها.'
+                : isEn
+                ? 'Manage, edit, end, or remove your own active and recent live broadcasts.'
+                : 'پخش‌های زنده فعال و اخیر خود را مشاهده، ویرایش، متوقف یا حذف کنید.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void loadStreams()}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border cursor-pointer transition ${
+                isLightMode
+                  ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                  : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
+              }`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>{isEn ? 'Refresh' : 'بروزرسانی'}</span>
+            </button>
+            {canGoLive && (
+              <button
+                type="button"
+                onClick={onOpenGoLive}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer transition shadow-sm"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Go Live' : 'شروع پخش زنده'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t ${isLightMode ? 'border-slate-200/80' : 'border-white/10'}`}>
+          <div>
+            <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Broadcasts' : 'کل پخش‌های زنده'}</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {stats.total.toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+            </div>
+          </div>
+          <div>
+            <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'On Air Now' : 'در حال پخش'}</div>
+            <div className={`text-lg font-extrabold tabular-nums mt-0.5 flex items-center gap-2 ${stats.liveCount > 0 ? 'text-rose-500' : ''}`}>
+              {stats.liveCount > 0 && (
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-85" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500" />
+                </span>
+              )}
+              <span>{stats.liveCount.toLocaleString(isEn ? 'en-US' : 'fa-IR')}</span>
+            </div>
+          </div>
+          <div>
+            <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Views' : 'کل بازدیدها'}</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {stats.totalViews.toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+            </div>
+          </div>
+          <div>
+            <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Likes' : 'کل لایک‌ها'}</div>
+            <div className="text-lg font-extrabold tabular-nums mt-0.5">
+              {stats.totalLikes.toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className={`rounded-2xl border p-3 sm:p-4 flex flex-wrap items-center gap-2.5 ${surfaceCls}`}>
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className={`w-4 h-4 absolute top-1/2 -translate-y-1/2 start-3 ${mutedCls}`} />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={isEn ? 'Search title, channel, host...' : 'جستجو در عنوان، کانال یا میزبان...'}
+            className={`w-full h-9 ps-9 pe-3 rounded-xl border text-xs sm:text-sm focus:outline-none ${inputCls}`}
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'live' | 'ended')}
+          className={`h-9 px-3 rounded-xl border text-xs font-medium focus:outline-none ${inputCls}`}
+        >
+          <option value="all">{isEn ? 'All statuses' : 'همه وضعیت‌ها'}</option>
+          <option value="live">{isEn ? 'Live now' : 'در حال پخش'}</option>
+          <option value="ended">{isEn ? 'Ended' : 'پایان‌یافته'}</option>
+        </select>
+        <select
+          value={visFilter}
+          onChange={(e) => setVisFilter(e.target.value as 'all' | 'public' | 'internal')}
+          className={`h-9 px-3 rounded-xl border text-xs font-medium focus:outline-none ${inputCls}`}
+        >
+          <option value="all">{isEn ? 'All visibility' : 'همه سطوح نمایش'}</option>
+          <option value="public">{isEn ? 'Public' : 'عمومی'}</option>
+          <option value="internal">{isEn ? 'Internal' : 'داخلی'}</option>
+        </select>
+      </div>
+
+      {/* List / Table */}
+      <div className={`rounded-2xl border overflow-hidden ${surfaceCls}`}>
+        {loading && streams.length === 0 ? (
+          <div className="py-16 flex flex-col items-center justify-center gap-2.5">
+            <Loader2 className="w-7 h-7 animate-spin text-rose-500" />
+            <span className={`text-xs ${mutedCls}`}>
+              {isEn ? 'Loading live broadcasts...' : 'در حال دریافت پخش‌های زنده...'}
+            </span>
+          </div>
+        ) : filteredStreams.length === 0 ? (
+          <div className="py-16 px-4 text-center space-y-2.5">
+            <Radio className={`w-9 h-9 mx-auto ${mutedCls}`} />
+            <div className="text-sm font-bold">
+              {streams.length === 0
+                ? isEn
+                  ? 'No live broadcasts yet'
+                  : 'هنوز پخش زنده‌ای ثبت نشده است'
+                : isEn
+                ? 'No broadcasts match your filters'
+                : 'موردی با این فیلتر یافت نشد'}
+            </div>
+            {streams.length === 0 && canGoLive && (
+              <button
+                type="button"
+                onClick={onOpenGoLive}
+                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Start Your First Live Stream' : 'شروع اولین پخش زنده'}</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs sm:text-sm">
+              <thead
+                className={`text-[11px] font-semibold border-b ${
+                  isLightMode
+                    ? 'bg-slate-50 border-slate-200 text-slate-600'
+                    : 'bg-white/[0.03] border-white/10 text-slate-400'
+                }`}
+              >
+                <tr>
+                  <th className="text-start py-3 px-4">{isEn ? 'Broadcast' : 'پخش زنده'}</th>
+                  <th className="text-start py-3 px-3 hidden md:table-cell">{isEn ? 'Channel' : 'کانال'}</th>
+                  {canManageAll && (
+                    <th className="text-start py-3 px-3 hidden lg:table-cell">{isEn ? 'Host' : 'میزبان'}</th>
+                  )}
+                  <th className="text-start py-3 px-3">{isEn ? 'Status' : 'وضعیت'}</th>
+                  <th className="text-start py-3 px-3 hidden sm:table-cell">{isEn ? 'Stats' : 'آمار'}</th>
+                  <th className="text-start py-3 px-3 hidden xl:table-cell">{isEn ? 'Started' : 'زمان شروع'}</th>
+                  <th className="text-end py-3 px-4">{isEn ? 'Actions' : 'عملیات'}</th>
+                </tr>
+              </thead>
+              <tbody className={`divide-y ${isLightMode ? 'divide-slate-100' : 'divide-white/5'}`}>
+                {filteredStreams.map((stream) => {
+                  const isLive = stream.status === 'live';
+                  return (
+                    <tr
+                      key={stream.id}
+                      className={isLightMode ? 'hover:bg-slate-50/80 transition' : 'hover:bg-white/[0.03] transition'}
+                    >
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3 min-w-[200px]">
+                          <button
+                            type="button"
+                            onClick={() => setViewingStream(stream)}
+                            className="relative w-20 h-12 rounded-lg overflow-hidden bg-zinc-950 shrink-0 cursor-pointer group"
+                          >
+                            {stream.previewImageDataUrl ? (
+                              <img
+                                src={stream.previewImageDataUrl}
+                                alt={stream.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-rose-900 to-zinc-950">
+                                <Radio className="w-4 h-4 text-rose-400" />
+                              </div>
+                            )}
+                            <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                              <Play className="w-4 h-4 text-white fill-current" />
+                            </span>
+                          </button>
+                          <div className="min-w-0 space-y-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setViewingStream(stream)}
+                              className="font-bold text-xs sm:text-sm line-clamp-1 text-start hover:text-rose-500 transition cursor-pointer"
+                            >
+                              {stream.title}
+                            </button>
+                            <div className={`flex flex-wrap items-center gap-2 text-[11px] ${mutedCls}`}>
+                              <span className="inline-flex items-center gap-1">
+                                {stream.deviceType === 'mobile' ? (
+                                  <Smartphone className="w-3 h-3" />
+                                ) : (
+                                  <Laptop className="w-3 h-3" />
+                                )}
+                                <span>{stream.qualityPreset}</span>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                {stream.visibility === 'internal' ? (
+                                  <Lock className="w-3 h-3 text-amber-500" />
+                                ) : (
+                                  <Globe className="w-3 h-3 text-emerald-500" />
+                                )}
+                                <span>
+                                  {stream.visibility === 'internal'
+                                    ? isEn ? 'Internal' : 'داخلی'
+                                    : isEn ? 'Public' : 'عمومی'}
+                                </span>
+                              </span>
+                              <span className="inline-flex items-center gap-1">
+                                <MessageSquare className="w-3 h-3" />
+                                <span>{stream.allowChat ? (isEn ? 'Chat on' : 'چت فعال') : isEn ? 'Chat off' : 'چت بسته'}</span>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="py-3 px-3 hidden md:table-cell">
+                        <span className="text-xs font-medium">{stream.categoryName}</span>
+                      </td>
+
+                      {canManageAll && (
+                        <td className="py-3 px-3 hidden lg:table-cell">
+                          <div className="text-xs font-medium">{stream.hostFullName}</div>
+                          <div className={`text-[10px] ${mutedCls}`} dir="ltr">@{stream.hostUsername}</div>
+                        </td>
+                      )}
+
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {isLive ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            <span>{isEn ? 'LIVE' : 'زنده'}</span>
+                          </span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold ${
+                              isLightMode ? 'bg-slate-100 text-slate-700' : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {isEn ? 'Ended' : 'پایان‌یافته'}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="py-3 px-3 hidden sm:table-cell">
+                        <div className="flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
+                          <span className="inline-flex items-center gap-1" title={isEn ? 'Duration' : 'مدت'}>
+                            <Clock className="w-3 h-3 text-blue-500" />
+                            {formatLiveDuration(stream.durationSeconds)}
+                          </span>
+                          <span className="inline-flex items-center gap-1" title={isEn ? 'Peak viewers' : 'اوج بیننده'}>
+                            <Users className="w-3 h-3 text-emerald-500" />
+                            {isLive ? stream.viewerCount : stream.peakViewers}
+                          </span>
+                          <span className="inline-flex items-center gap-1" title={isEn ? 'Total views' : 'کل بازدید'}>
+                            <Eye className="w-3 h-3 text-slate-400" />
+                            {stream.totalViews}
+                          </span>
+                          <span className="inline-flex items-center gap-1" title={isEn ? 'Likes' : 'لایک'}>
+                            <Heart className="w-3 h-3 text-rose-500" />
+                            {stream.likesCount}
+                          </span>
+                        </div>
+                      </td>
+
+                      <td className={`py-3 px-3 hidden xl:table-cell text-[11px] whitespace-nowrap ${mutedCls}`}>
+                        {formatPersianDate(stream.startedAt, isEn)}
+                      </td>
+
+                      <td className="py-3 px-4 text-end">
+                        <div className="inline-flex items-center gap-1.5">
+                          {isLive && (
+                            <button
+                              type="button"
+                              onClick={() => setEndingStream(stream)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-600/15 hover:bg-rose-600 text-rose-500 hover:text-white text-[11px] font-bold transition cursor-pointer"
+                              title={isEn ? 'End stream' : 'پایان پخش'}
+                            >
+                              <Square className="w-3 h-3 fill-current" />
+                              <span className="hidden md:inline">{isEn ? 'End' : 'پایان'}</span>
+                            </button>
+                          )}
+                          <ActionMenuPortal
+                            items={buildMenuItems(stream)}
+                            isLightMode={isLightMode}
+                            isRtl={isRtl}
+                            ariaLabel={isEn ? 'Broadcast actions' : 'عملیات پخش زنده'}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Edit Broadcast Modal */}
+      {editingStream && typeof document !== 'undefined' && createPortal(
+        <div
+          dir={isRtl ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !savingEdit) setEditingStream(null);
+          }}
+        >
+          <div className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${surfaceCls}`}>
+            <div className={`px-5 py-3.5 border-b flex items-center justify-between ${isLightMode ? 'border-slate-200' : 'border-white/10'}`}>
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-rose-500" />
+                <span>{isEn ? 'Edit Live Broadcast' : 'ویرایش مشخصات پخش زنده'}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingStream(null)}
+                className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer ${
+                  isLightMode ? 'hover:bg-slate-100' : 'hover:bg-white/10'
+                }`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold block">
+                  {isEn ? 'Title' : 'عنوان پخش زنده'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={editForm.title}
+                  onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                  className={`w-full h-10 px-3 rounded-xl border text-sm focus:outline-none ${inputCls}`}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold block">
+                  {isEn ? 'Description' : 'توضیحات'}
+                </label>
+                <textarea
+                  rows={3}
+                  maxLength={2000}
+                  value={editForm.description}
+                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  className={`w-full p-3 rounded-xl border text-sm focus:outline-none resize-none ${inputCls}`}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold block">
+                  {isEn ? 'Visibility' : 'سطح دسترسی'}
+                </label>
+                <select
+                  value={editForm.visibility}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, visibility: e.target.value as LiveStreamVisibility })
+                  }
+                  className={`w-full h-10 px-3 rounded-xl border text-sm focus:outline-none ${inputCls}`}
+                >
+                  <option value="public">{isEn ? 'Public (All visitors)' : 'عمومی (همه بازدیدکنندگان)'}</option>
+                  <option value="internal">{isEn ? 'Internal (Signed-in users only)' : 'داخلی (فقط کاربران واردشده)'}</option>
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.allowChat}
+                    onChange={(e) => setEditForm({ ...editForm, allowChat: e.target.checked })}
+                    className="rounded accent-rose-600"
+                  />
+                  <span>{isEn ? 'Allow live chat' : 'فعال بودن چت زنده'}</span>
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.allowLikes}
+                    onChange={(e) => setEditForm({ ...editForm, allowLikes: e.target.checked })}
+                    className="rounded accent-rose-600"
+                  />
+                  <span>{isEn ? 'Allow likes' : 'فعال بودن لایک'}</span>
+                </label>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setEditingStream(null)}
+                  disabled={savingEdit}
+                  className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                    isLightMode ? 'border-slate-300 hover:bg-slate-100' : 'border-white/15 hover:bg-white/10'
+                  }`}
+                >
+                  {isEn ? 'Cancel' : 'انصراف'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{isEn ? 'Save Changes' : 'ذخیره تغییرات'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* End Live Confirmation Modal */}
+      {endingStream && typeof document !== 'undefined' && createPortal(
+        <div
+          dir={isRtl ? 'rtl' : 'ltr'}
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${surfaceCls}`}>
+            <div className="flex items-center gap-2.5 text-rose-500 font-bold text-sm">
+              <Square className="w-4 h-4 fill-current" />
+              <span>{isEn ? 'End Live Broadcast?' : 'پایان دادن به پخش زنده؟'}</span>
+            </div>
+            <p className={`text-xs leading-relaxed ${mutedCls}`}>
+              {isEn
+                ? `Are you sure you want to stop "${endingStream.title}" for all viewers?`
+                : `آیا مطمئن هستید که می‌خواهید پخش زنده «${endingStream.title}» را برای همه بینندگان متوقف کنید؟`}
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEndingStream(null)}
+                disabled={endingBusy}
+                className={`px-4 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  isLightMode ? 'border-slate-300 hover:bg-slate-100' : 'border-white/15 hover:bg-white/10'
+                }`}
+              >
+                {isEn ? 'Cancel' : 'انصراف'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmEnd()}
+                disabled={endingBusy}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {endingBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{isEn ? 'End Now' : 'بله، پایان پخش'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Delete Confirmation Modal */}
+      <DeleteConfirmModal
+        isOpen={Boolean(deletingStream)}
+        title={isEn ? 'Delete Live Broadcast' : 'حذف پخش زنده'}
+        itemName={deletingStream?.title || ''}
+        message={
+          isEn
+            ? 'This will permanently delete this live broadcast record and its chat history.'
+            : 'با حذف این مورد، اطلاعات و تاریخچه چت این پخش زنده برای همیشه پاک می‌شود.'
+        }
+        chips={deleteChips}
+        isDeleting={deletingBusy}
+        isLightMode={isLightMode}
+        isRtl={isRtl}
+        isEn={isEn}
+        onCancel={() => setDeletingStream(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
+
+      {/* Watch / Inspect Stream Modal */}
+      {viewingStream && (
+        <LiveStreamViewerModal
+          streamId={viewingStream.id}
+          initialStream={viewingStream}
+          isAuthenticated={true}
+          isRtl={isRtl}
+          isEn={isEn}
+          isLightMode={isLightMode}
+          onClose={() => setViewingStream(null)}
+        />
+      )}
+    </div>
+  );
+};

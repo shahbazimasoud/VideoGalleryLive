@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.1';
+export const APP_VERSION = '1.34.2';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.2',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'رفع خطاهای کنسول پخش زنده و افزودن بخش مدیریت پخش‌های زنده در پنل',
+    title_en: 'Fix Live Console Errors (ICE/data-URI/WS) & Add RBAC Live Broadcasts Management Tab in Panel',
+    changes: [
+      'رندر فریم‌های رله پخش زنده روی بوم تصویر (Canvas) به‌جای درخواست مکرر data:image/jpeg در مرورگر و حذف کامل لاگ‌های اضافه در کنسول',
+      'تشخیص هوشمند شبکه داخلی (LAN) در سرور و استفاده مستقیم از رله فوری وب‌سوکت در صورت نبود سرور TURN برای حذف خطای WebRTC ICE failed',
+      'بهبود زمان‌بندی اتصال، بستن تمیز و اتصال مجدد خودکار وب‌سوکت /ws/live برای جلوگیری از قطع‌شدن حین بارگذاری صفحه',
+      'افزودن تب جدید «پخش‌های زنده» در پنل مدیریت ویدیو با امکان مشاهده، جستجو، ویرایش مشخصات، پایان پخش فعال، کپی لینک و حذف دائمی همراه با دسترسی محدود به پخش‌های خود کاربر برای مجریان و دسترسی کامل برای مدیران',
+    ],
+    changes_en: [
+      'Switched relayed live frame rendering to a hardware-accelerated Canvas bitmap pipeline to eliminate repeated data:image/jpeg request logs in DevTools',
+      'Added LAN-aware ICE selection so private networks without TURN use the instant WebSocket relay directly without spamming WebRTC ICE failed errors',
+      'Improved /ws/live handshake timing, clean teardown, and automatic reconnect backoff to prevent interrupted connection warnings during page load',
+      'Added a Live Broadcasts management tab inside Gallery Management with search, status/visibility filters, edit details, end stream, share link, and permanent delete — scoped to each broadcaster’s own streams with full access for admins/managers',
+    ],
+  },
   {
     version: '1.34.1',
     releaseDate: '2026-12-31',

@@ -93,6 +93,16 @@ export function broadcastLobbyEvent(event: string, streamDto: ReturnType<typeof 
   }
 }
 
+export function broadcastLobbyDeleted(streamId: string): void {
+  for (const client of lobbyClients) {
+    if (client.readyState !== WebSocket.OPEN) {
+      lobbyClients.delete(client);
+      continue;
+    }
+    safeSend(client, { type: 'live:deleted', streamId });
+  }
+}
+
 export function broadcastRoomEvent(
   streamId: string,
   payload: Record<string, unknown>,

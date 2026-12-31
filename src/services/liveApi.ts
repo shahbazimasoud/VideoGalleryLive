@@ -197,10 +197,37 @@ export async function fetchLiveStreams(params?: {
   return parseJson(res);
 }
 
+export interface LiveManageStats {
+  total: number;
+  liveCount: number;
+  endedCount: number;
+  totalViews: number;
+  totalLikes: number;
+  peakViewers: number;
+}
+
+export async function fetchManageLiveStreams(params?: {
+  status?: 'live' | 'ended' | 'all';
+  categoryId?: string;
+}): Promise<{
+  streams: LiveStreamDto[];
+  stats: LiveManageStats;
+  canManageAll: boolean;
+  canGoLive: boolean;
+}> {
+  const qs = new URLSearchParams();
+  if (params?.status) qs.set('status', params.status);
+  if (params?.categoryId) qs.set('categoryId', params.categoryId);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`/api/live/manage/streams${suffix}`, { headers: authHeaders(false) });
+  return parseJson(res);
+}
+
 export async function fetchLiveStreamDetail(streamId: string): Promise<{
   stream: LiveStreamDto;
   chatMessages: LiveChatMessageDto[];
   iceServers: RTCIceServer[];
+  useRelayOnly?: boolean;
 }> {
   const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}`, {
     headers: authHeaders(false),
@@ -229,9 +256,28 @@ export async function createLiveStream(payload: {
   stream: LiveStreamDto;
   broadcasterKey: string;
   iceServers: RTCIceServer[];
+  useRelayOnly?: boolean;
 }> {
   const res = await fetch('/api/live/streams', {
     method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function updateLiveStreamApi(
+  streamId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    visibility?: LiveStreamVisibility;
+    allowChat?: boolean;
+    allowLikes?: boolean;
+  }
+): Promise<{ stream: LiveStreamDto }> {
+  const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}`, {
+    method: 'PATCH',
     headers: authHeaders(true),
     body: JSON.stringify(payload),
   });

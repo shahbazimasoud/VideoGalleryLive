@@ -121,7 +121,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
-  const iceServersRef = useRef<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
+  const iceServersRef = useRef<RTCIceServer[]>([]);
+  const useRelayOnlyRef = useRef(false);
   const activeStreamIdRef = useRef<string | null>(null);
   const broadcasterKeyRef = useRef<string>('');
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -302,10 +303,15 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       timerIntervalRef.current = null;
     }
     if (wsRef.current) {
-      try {
-        wsRef.current.close();
-      } catch {}
+      const ws = wsRef.current;
       wsRef.current = null;
+      try {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+      } catch {}
     }
     setWsConnected(false);
   }, [stopRelayStreaming]);
@@ -578,6 +584,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   }, []);
 
   const createOfferForViewer = useCallback(async (viewerId: string) => {
+    if (useRelayOnlyRef.current) return;
     const stream = localStreamRef.current;
     const ws = wsRef.current;
     const streamId = activeStreamIdRef.current;
@@ -814,9 +821,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
 
       activeStreamIdRef.current = created.stream.id;
       broadcasterKeyRef.current = created.broadcasterKey;
-      iceServersRef.current = created.iceServers?.length
-        ? created.iceServers
-        : [{ urls: 'stun:stun.l.google.com:19302' }];
+      useRelayOnlyRef.current = Boolean(created.useRelayOnly);
+      iceServersRef.current = Array.isArray(created.iceServers) ? created.iceServers : [];
       setActiveStream(created.stream);
       setViewerCount(0);
       setPeakViewers(0);
@@ -852,7 +858,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           return;
         }
         if (msg.type === 'broadcaster:joined') {
-          if (Array.isArray(msg.viewerIds)) {
+          if (!useRelayOnlyRef.current && Array.isArray(msg.viewerIds)) {
             for (const vid of msg.viewerIds) {
               void createOfferForViewer(String(vid));
             }
@@ -879,7 +885,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           return;
         }
         if (msg.type === 'viewer:joined' && msg.viewerId) {
-          void createOfferForViewer(String(msg.viewerId));
+          if (!useRelayOnlyRef.current) {
+            void createOfferForViewer(String(msg.viewerId));
+          }
           return;
         }
         if (msg.type === 'viewer:left' && msg.viewerId) {

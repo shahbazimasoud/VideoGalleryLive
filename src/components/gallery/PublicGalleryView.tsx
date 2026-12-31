@@ -330,6 +330,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
       .catch(() => {});
 
     let ws: WebSocket | null = null;
+    let initialTimer: number | null = null;
     let reconnectTimer: number | null = null;
 
     const connectLobby = () => {
@@ -337,6 +338,12 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
       try {
         ws = new WebSocket(getLiveWsUrl());
         ws.onopen = () => {
+          if (!active) {
+            try {
+              ws?.close();
+            } catch {}
+            return;
+          }
           ws?.send(
             JSON.stringify({
               type: 'lobby:subscribe',
@@ -353,6 +360,9 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
           }
           if (msg.type === 'live:list' && Array.isArray(msg.streams)) {
             setLiveStreams(msg.streams);
+          } else if (msg.type === 'live:deleted' && msg.streamId) {
+            setLiveStreams((prev) => prev.filter((s) => s.id !== msg.streamId));
+            setActiveLiveStream((prev) => (prev && prev.id === msg.streamId ? null : prev));
           } else if (
             (msg.type === 'live:started' || msg.type === 'live:updated' || msg.type === 'live:ended') &&
             msg.stream?.id
@@ -369,6 +379,9 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
             });
           }
         };
+        ws.onerror = () => {
+          // Handled cleanly by onclose
+        };
         ws.onclose = () => {
           if (active) {
             reconnectTimer = window.setTimeout(connectLobby, 5000);
@@ -376,14 +389,23 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
         };
       } catch {}
     };
-    connectLobby();
+    // Brief delay prevents interrupting the WS handshake during fast page loads/StrictMode mounts
+    initialTimer = window.setTimeout(connectLobby, 350);
 
     return () => {
       active = false;
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      try {
-        ws?.close();
-      } catch {}
+      if (ws) {
+        try {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onclose = null;
+          ws.onerror = null;
+          ws.close();
+        } catch {}
+        ws = null;
+      }
     };
   }, [isAuthenticated, liveEnabled]);
 

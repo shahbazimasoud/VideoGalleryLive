@@ -462,20 +462,64 @@ export function appendStreamChatMessage(
   return msg;
 }
 
-export function getIceServersConfig(): RTCIceServer[] {
-  const servers: RTCIceServer[] = [
-    { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun.cloudflare.com:3478' },
-  ];
+export function isPrivateLanHost(rawHost?: string): boolean {
+  const host = String(rawHost || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .split(':')[0];
+  if (!host) return false;
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) {
+    return true;
+  }
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 169 && b === 254) return true;
+  return false;
+}
+
+export function getIceServersConfig(reqHost?: string): {
+  iceServers: RTCIceServer[];
+  hasTurn: boolean;
+  useRelayOnly: boolean;
+} {
   const turnUrl = (process.env.LIVE_TURN_URL || '').trim();
   const turnUser = (process.env.LIVE_TURN_USERNAME || '').trim();
   const turnPass = (process.env.LIVE_TURN_CREDENTIAL || '').trim();
+  const customStun = (process.env.LIVE_STUN_URLS || '').trim();
+  const hasTurn = Boolean(turnUrl);
+  const isLan = isPrivateLanHost(reqHost);
+
+  const servers: RTCIceServer[] = [];
+
+  if (customStun) {
+    for (const u of customStun.split(',').map((s) => s.trim()).filter(Boolean)) {
+      servers.push({ urls: u });
+    }
+  } else if (hasTurn || !isLan) {
+    servers.push(
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    );
+  }
+
   if (turnUrl) {
     const entry: RTCIceServer = { urls: turnUrl.split(',').map((u) => u.trim()).filter(Boolean) };
     if (turnUser) entry.username = turnUser;
     if (turnPass) entry.credential = turnPass;
     servers.push(entry);
   }
-  return servers;
+
+  // On private/offline LANs without a TURN server, WebRTC P2P ICE fails across subnets
+  // and logs console errors. Use our instant server WebSocket relay directly instead.
+  const useRelayOnly = isLan && !hasTurn && !customStun;
+
+  return { iceServers: servers, hasTurn, useRelayOnly };
 }

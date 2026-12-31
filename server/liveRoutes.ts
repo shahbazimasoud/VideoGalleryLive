@@ -16,7 +16,7 @@ import {
   toPublicLiveDto,
   updateLiveStreamMeta,
 } from './liveService';
-import { broadcastLobbyEvent, broadcastRoomEvent, notifyStreamEnded } from './liveWsHub';
+import { broadcastLobbyDeleted, broadcastLobbyEvent, broadcastRoomEvent, notifyStreamEnded } from './liveWsHub';
 
 export const liveRouter = Router();
 
@@ -75,11 +75,70 @@ async function requireActor(req: Request, res: Response): Promise<VideoGalleryAc
 }
 
 // Public ICE configuration for WebRTC connections
-liveRouter.get('/live/ice-servers', (_req: Request, res: Response) => {
+liveRouter.get('/live/ice-servers', (req: Request, res: Response) => {
+  const cfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
   return res.json({
     success: true,
-    iceServers: getIceServersConfig(),
+    iceServers: cfg.iceServers,
+    useRelayOnly: cfg.useRelayOnly,
   });
+});
+
+// Management endpoint: Admins/settings managers see all broadcasts; broadcasters see their own
+liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  try {
+    const categories = await listAllCategories();
+    const perms = resolveGalleryPermissions(actor, categories);
+    const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+    const canGoLive = Boolean(
+      perms.isSuperAdmin || perms.canUploadVideos || perms.canUploadToCategoryIds.length > 0
+    );
+
+    const rawStatus = String(req.query.status || 'all').toLowerCase();
+    const status: 'live' | 'ended' | 'all' =
+      rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
+    const categoryId = String(req.query.categoryId || '').trim();
+
+    const allStreams = listStreams({
+      includeInternal: true,
+      status,
+      categoryId,
+    });
+
+    const visibleStreams = canManageAll
+      ? allStreams
+      : canGoLive
+      ? allStreams.filter((s) => s.hostUserId === actor.userId)
+      : [];
+
+    const scopeBase = canManageAll
+      ? listStreams({ includeInternal: true, status: 'all' })
+      : canGoLive
+      ? listStreams({ includeInternal: true, status: 'all' }).filter((s) => s.hostUserId === actor.userId)
+      : [];
+
+    const stats = {
+      total: scopeBase.length,
+      liveCount: scopeBase.filter((s) => s.status === 'live').length,
+      endedCount: scopeBase.filter((s) => s.status === 'ended').length,
+      totalViews: scopeBase.reduce((sum, s) => sum + (Number(s.totalViews) || 0), 0),
+      totalLikes: scopeBase.reduce((sum, s) => sum + (Number(s.likesCount) || 0), 0),
+      peakViewers: scopeBase.reduce((max, s) => Math.max(max, Number(s.peakViewers) || 0), 0),
+    };
+
+    return res.json({
+      success: true,
+      streams: visibleStreams,
+      stats,
+      canManageAll,
+      canGoLive,
+    });
+  } catch (err: any) {
+    return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت لیست پخش‌های زنده' });
+  }
 });
 
 // List active / ended live streams
@@ -117,11 +176,13 @@ liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) =
     if (record.visibility === 'internal' && !actor) {
       return res.status(401).json({ success: false, error: 'برای مشاهده این پخش زنده باید وارد شوید.' });
     }
+    const iceCfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
     return res.json({
       success: true,
       stream: toPublicLiveDto(record),
       chatMessages: record.chatMessages.slice(-100),
-      iceServers: getIceServersConfig(),
+      iceServers: iceCfg.iceServers,
+      useRelayOnly: iceCfg.useRelayOnly,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت اطلاعات پخش زنده' });
@@ -186,11 +247,13 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
       level: 'info',
     }).catch(() => {});
 
+    const iceCfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
     return res.status(201).json({
       success: true,
       stream: dto,
       broadcasterKey,
-      iceServers: getIceServersConfig(),
+      iceServers: iceCfg.iceServers,
+      useRelayOnly: iceCfg.useRelayOnly,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'خطا در شروع پخش زنده' });
@@ -207,8 +270,11 @@ liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  if (!actor.isSuperAdmin && record.hostUserId !== actor.userId) {
-    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر ارشد مجاز به ویرایش این پخش است.' });
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر مجاز به ویرایش این پخش است.' });
   }
 
   const updated = updateLiveStreamMeta(streamId, {
@@ -239,8 +305,11 @@ liveRouter.post('/live/streams/:id/end', async (req: Request, res: Response) => 
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  if (!actor.isSuperAdmin && record.hostUserId !== actor.userId) {
-    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر ارشد مجاز به پایان دادن این پخش است.' });
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر مجاز به پایان دادن این پخش است.' });
   }
 
   notifyStreamEnded(streamId);
@@ -322,12 +391,24 @@ liveRouter.delete('/live/streams/:id', async (req: Request, res: Response) => {
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  if (!actor.isSuperAdmin && record.hostUserId !== actor.userId) {
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'شما مجاز به حذف این رکورد نیستید.' });
   }
   if (record.status === 'live') {
     notifyStreamEnded(streamId);
   }
+  const titleSnapshot = record.title;
   deleteLiveStreamRecord(streamId);
+  broadcastLobbyDeleted(streamId);
+  addAuditLog({
+    action: 'LIVE_STREAM_DELETED',
+    username: actor.username,
+    ip_address: actor.clientIp,
+    details: `حذف پخش زنده «${titleSnapshot}»`,
+    level: 'warning',
+  }).catch(() => {});
   return res.json({ success: true });
 });
