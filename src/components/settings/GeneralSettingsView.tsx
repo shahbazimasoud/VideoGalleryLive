@@ -84,6 +84,7 @@ interface GeneralSettingsViewProps {
   onChangeTheme?: (theme: ThemeType) => void;
   onNavigateToTab?: (tab: 'settings-ldap' | 'settings-update' | 'settings-services' | string) => void;
   onSettingsSaved?: (newSettings: PanelGeneralSettings) => void;
+  isActive?: boolean;
 }
 
 interface BackendHealthData {
@@ -246,6 +247,7 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
   onChangeTheme,
   onNavigateToTab,
   onSettingsSaved,
+  isActive = true,
 }) => {
   const { isEn, language, setLanguage } = useLanguage();
   const { user, effectivePolicy, token: authToken } = useAuth();
@@ -489,13 +491,15 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!isActive) return;
     fetchLiveServerTime();
     const interval = setInterval(fetchLiveServerTime, 25000);
     return () => clearInterval(interval);
-  }, [fetchLiveServerTime]);
+  }, [fetchLiveServerTime, isActive]);
 
-  // High-precision live second counter
+  // High-precision live second counter (only while General Settings tab is visible)
   useEffect(() => {
+    if (!isActive) return;
     const tick = setInterval(() => {
       setServerTimeInfo((prev) => {
         if (!prev) return prev;
@@ -521,7 +525,7 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
       });
     }, 1000);
     return () => clearInterval(tick);
-  }, [formData.timeFormat, formData.serverTimezone]);
+  }, [formData.timeFormat, formData.serverTimezone, isActive]);
 
   // Handle Timezone Change
   const handleTimezoneChange = async (newTz: string) => {

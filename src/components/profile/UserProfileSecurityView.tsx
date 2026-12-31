@@ -61,6 +61,7 @@ interface UserProfileSecurityViewProps {
   isLightMode?: boolean;
   initialSubTab?: ProfileSubTab | null;
   onConsumeInitialSubTab?: () => void;
+  isActive?: boolean;
 }
 
 export type ProfileSubTab = 'profile' | 'security' | 'sessions' | 'devices';
@@ -127,6 +128,7 @@ export const UserProfileSecurityView: React.FC<UserProfileSecurityViewProps> = (
   isLightMode = false,
   initialSubTab = null,
   onConsumeInitialSubTab,
+  isActive = true,
 }) => {
   const { isEn, isRtl } = useLanguage();
   const { user, refreshSessionStatus, logout } = useAuth();
@@ -251,15 +253,15 @@ export const UserProfileSecurityView: React.FC<UserProfileSecurityViewProps> = (
     loadProfileData();
   }, [loadProfileData]);
 
-  // Background refresh every 15s while user is inspecting the Sessions tab
+  // Background refresh every 15s while user is actively inspecting the Sessions tab
   useEffect(() => {
-    if (subTab !== 'sessions') return;
+    if (!isActive || subTab !== 'sessions') return;
     void loadSessions(true);
     const id = setInterval(() => {
       void loadSessions(true);
     }, 15_000);
     return () => clearInterval(id);
-  }, [subTab, loadSessions]);
+  }, [isActive, subTab, loadSessions]);
 
   useEffect(() => {
     if (initialSubTab) {

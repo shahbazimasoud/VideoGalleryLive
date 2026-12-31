@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Radio,
@@ -109,20 +109,34 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const [deletingStream, setDeletingStream] = useState<LiveStreamDto | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
 
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const onStatsChangeRef = useRef(onStatsChange);
+  onStatsChangeRef.current = onStatsChange;
+  const reqSeqRef = useRef(0);
+
   const loadStreams = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
       const data = await fetchManageLiveStreams({ status: 'all' });
+      if (seq !== reqSeqRef.current) return;
       setStreams(data.streams || []);
       setStats(data.stats);
       setCanManageAll(Boolean(data.canManageAll));
-      onStatsChange?.(data.stats);
+      onStatsChangeRef.current?.(data.stats);
     } catch (err: any) {
-      onNotify('error', err?.message || (isEn ? 'Failed to load live broadcasts.' : 'خطا در دریافت لیست پخش‌های زنده.'));
+      if (seq !== reqSeqRef.current) return;
+      onNotifyRef.current(
+        'error',
+        err?.message || (isEn ? 'Failed to load live broadcasts.' : 'خطا در دریافت لیست پخش‌های زنده.')
+      );
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [isEn, onNotify, onStatsChange]);
+  }, [isEn]);
 
   useEffect(() => {
     void loadStreams();

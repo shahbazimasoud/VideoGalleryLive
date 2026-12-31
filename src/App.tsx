@@ -631,7 +631,7 @@ function MainShell() {
           openPodcastReportsCount={openPodcastReportsCount}
         />
 
-        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
+        <main className="flex-1 min-w-0 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar [scrollbar-gutter:stable]">
           <ErrorBoundary>
             {/* Monitor & Analysis */}
             <div className={activeTab === 'video-gallery' ? 'contents' : 'hidden'}>
@@ -748,6 +748,7 @@ function MainShell() {
               <div className={activeTab === 'profile-security' ? 'contents' : 'hidden'}>
                 <UserProfileSecurityView
                   isLightMode={isLightMode}
+                  isActive={activeTab === 'profile-security'}
                   initialSubTab={profileInitialSubTab}
                   onConsumeInitialSubTab={() => setProfileInitialSubTab(null)}
                 />
@@ -767,6 +768,7 @@ function MainShell() {
                   >
                     <GeneralSettingsView
                       isLightMode={isLightMode}
+                      isActive={activeTab === 'general-settings' || activeTab === 'settings'}
                       panelTheme={panelTheme}
                       onChangeTheme={handleChangeTheme}
                       onNavigateToTab={(tab) => {
@@ -831,7 +833,10 @@ function MainShell() {
 
                 {visitedTabs.includes('settings-services') && (
                   <div className={activeTab === 'settings-services' ? 'contents' : 'hidden'}>
-                    <PanelServicesView isLightMode={isLightMode} />
+                    <PanelServicesView
+                      isLightMode={isLightMode}
+                      isActive={activeTab === 'settings-services'}
+                    />
                   </div>
                 )}
 

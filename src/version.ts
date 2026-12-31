@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.8';
+export const APP_VERSION = '1.34.9';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.9',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'رفع پرش و رفرش مداوم در مدیریت گالری ویدیوها و توقف تایمرهای پس‌زمینه تب‌های پنهان پنل',
+    title_en: 'Fix Panel Flicker/Refetch Loop in Video Gallery & Pause Background Timers on Hidden Tabs',
+    changes: [
+      'رفع حلقه درخواست و رفرش مکرر در تب «پخش‌های زنده» داخل صفحه مدیریت گالری ویدیوهای سازمانی با پایدارسازی توابع و افزودن محافظ ترتیب پاسخ‌ها',
+      'توقف تایمر ۱ ثانیه‌ای ساعت سرور و استعلام ۲۵ ثانیه‌ای در تنظیمات عمومی، استعلام ۱۰ ثانیه‌ای سرویس‌ها و ۴ ثانیه‌ای لاگ‌ها، و استعلام ۱۵ ثانیه‌ای نشست‌ها زمانی که آن تب‌ها پنهان هستند',
+      'افزودن scrollbar-gutter: stable روی کانتینر اصلی پنل برای جلوگیری از پرش عرضی صفحه هنگام نمایش یا مخفی شدن اسکرول‌بار',
+      'جلوگیری از به‌روزرسانی‌های تکراری AuthContext در استعلام ۳۰ ثانیه‌ای وضعیت نشست زمانی که مقادیر تغییری نکرده‌اند',
+    ],
+    changes_en: [
+      'Fixed the refetch/spinner flicker loop in LiveManagementTab inside GalleryManagementView by stabilizing callback props with refs/useCallback and adding sequence guards',
+      'Paused background polling and 1Hz timers inside hidden kept-alive panel tabs (GeneralSettingsView, PanelServicesView, and UserProfileSecurityView) using isActive',
+      'Added [scrollbar-gutter:stable] to the main panel scroller to eliminate horizontal layout jumps when scrollbars toggle',
+      'Skipped redundant AuthContext state updates during the 30s session poll when values are unchanged',
+    ],
+  },
   {
     version: '1.34.8',
     releaseDate: '2026-12-31',

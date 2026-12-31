@@ -211,10 +211,19 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editingVideo, catModalOpen]);
 
-  const showToast = (type: AppToastMessage['type'], text: string) => {
+  const showToast = useCallback((type: AppToastMessage['type'], text: string) => {
     setFeedback({ type, text });
     window.setTimeout(() => setFeedback((prev) => (prev?.text === text ? null : prev)), 4000);
-  };
+  }, []);
+
+  const handleOpenGoLive = useCallback(() => {
+    setGoLiveOpen(true);
+  }, []);
+
+  const handleLiveStatsChange = useCallback((s: LiveManageStats) => {
+    const nextCount = s?.liveCount || 0;
+    setLiveActiveCount((prev) => (prev === nextCount ? prev : nextCount));
+  }, []);
 
   const refreshCore = useCallback(async () => {
     setLoading(true);
@@ -263,8 +272,9 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
     fetchManageLiveStreams({ status: 'all' })
       .then((res) => {
         if (!active) return;
-        setLiveActiveCount(res.stats?.liveCount || 0);
-        if (res.canGoLive) setCanGoLiveServer(true);
+        const nextCount = res.stats?.liveCount || 0;
+        setLiveActiveCount((prev) => (prev === nextCount ? prev : nextCount));
+        if (res.canGoLive) setCanGoLiveServer((prev) => (prev ? prev : true));
       })
       .catch(() => {});
     return () => {
@@ -1087,9 +1097,9 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
           isEn={isEn}
           canGoLive={Boolean(permissions?.isSuperAdmin || permissions?.canUploadVideos || canGoLiveServer)}
           refreshSignal={liveRefreshSignal}
-          onOpenGoLive={() => setGoLiveOpen(true)}
+          onOpenGoLive={handleOpenGoLive}
           onNotify={showToast}
-          onStatsChange={(s: LiveManageStats) => setLiveActiveCount(s.liveCount)}
+          onStatsChange={handleLiveStatsChange}
         />
       )}
 

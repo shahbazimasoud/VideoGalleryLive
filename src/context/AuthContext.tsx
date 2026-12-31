@@ -233,13 +233,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
         if (typeof data?.timeoutMinutes === 'number') {
-          setSessionTimeoutMinutes(data.timeoutMinutes);
+          setSessionTimeoutMinutes((prev) => (prev === data.timeoutMinutes ? prev : data.timeoutMinutes));
         }
         if (data?.timeoutMode === 'fixed' || data?.timeoutMode === 'idle') {
-          setSessionTimeoutMode(data.timeoutMode);
+          setSessionTimeoutMode((prev) => (prev === data.timeoutMode ? prev : data.timeoutMode));
         }
         if (data?.expiresAt !== undefined) {
-          setSessionExpiresAt(data.expiresAt || null);
+          const nextExpires = data.expiresAt || null;
+          setSessionExpiresAt((prev) => (prev === nextExpires ? prev : nextExpires));
         }
       }
     } catch {

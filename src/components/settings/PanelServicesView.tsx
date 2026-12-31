@@ -42,10 +42,12 @@ import { FieldInfoTooltip } from '../common/FieldInfoTooltip';
 
 interface PanelServicesViewProps {
   isLightMode?: boolean;
+  isActive?: boolean;
 }
 
 export const PanelServicesView: React.FC<PanelServicesViewProps> = ({
   isLightMode = false,
+  isActive = true,
 }) => {
   const { isEn } = useLanguage();
 
@@ -117,14 +119,14 @@ export const PanelServicesView: React.FC<PanelServicesViewProps> = ({
     loadData();
   }, [loadData]);
 
-  // Auto Refresh Interval
+  // Auto Refresh Interval (paused when tab is hidden)
   useEffect(() => {
-    if (autoRefreshInterval <= 0) return;
+    if (!isActive || autoRefreshInterval <= 0) return;
     const timer = setInterval(() => {
       loadData(true);
     }, autoRefreshInterval * 1000);
     return () => clearInterval(timer);
-  }, [autoRefreshInterval, loadData]);
+  }, [isActive, autoRefreshInterval, loadData]);
 
   // Handle Service Action Execution
   const handleExecuteAction = async (service: PanelServiceDto, action: 'start' | 'stop' | 'restart' | 'reload') => {
@@ -209,16 +211,16 @@ export const PanelServicesView: React.FC<PanelServicesViewProps> = ({
     setTimeout(() => setCopiedLogs(false), 2500);
   };
 
-  // Auto-refresh logs inside modal
+  // Auto-refresh logs inside modal (paused when tab is hidden)
   useEffect(() => {
-    if (!logModal || !logModal.autoRefresh || logModal.isMinimized) return;
+    if (!isActive || !logModal || !logModal.autoRefresh || logModal.isMinimized) return;
     const interval = setInterval(() => {
       fetchPanelServiceLogs(logModal.service.id, 100).then((res) => {
         setLogModal((prev) => (prev ? { ...prev, logs: res.logs || [] } : null));
       });
     }, 4000);
     return () => clearInterval(interval);
-  }, [logModal?.service.id, logModal?.autoRefresh, logModal?.isMinimized]);
+  }, [isActive, logModal?.service.id, logModal?.autoRefresh, logModal?.isMinimized]);
 
   // Filtered Services list
   const filteredServices = useMemo(() => {
