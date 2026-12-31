@@ -139,6 +139,25 @@ export function notifyStreamEnded(streamId: string): void {
   }
 }
 
+function countRelaySubscribers(room: ActiveRoomRuntime): number {
+  let count = 0;
+  for (const v of room.viewers.values()) {
+    if (v.relaySubscribed && v.ws.readyState === WebSocket.OPEN) count++;
+  }
+  return count;
+}
+
+function notifyRelayDemand(room: ActiveRoomRuntime): void {
+  if (!room.broadcasterWs || room.broadcasterWs.readyState !== WebSocket.OPEN) return;
+  const subCount = countRelaySubscribers(room);
+  safeSend(room.broadcasterWs, {
+    type: 'relay:demand',
+    streamId: room.streamId,
+    active: subCount > 0,
+    subscribers: subCount,
+  });
+}
+
 function detachSocketFromRoom(ws: ExtendedWs): void {
   const streamId = ws.streamId;
   if (!streamId) return;
@@ -146,6 +165,8 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
   if (room) {
     if (ws.role === 'broadcaster' && room.broadcasterWs === ws) {
       room.broadcasterWs = null;
+      room.relayInitChunk = null;
+      room.relayRecentChunks = [];
       broadcastRoomEvent(streamId, { type: 'broadcaster:offline', streamId }, ws);
       broadcastRoomStats(streamId);
     } else if (ws.role === 'viewer' && ws.viewerId) {
@@ -157,6 +178,7 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
             streamId,
             viewerId: ws.viewerId,
           });
+          notifyRelayDemand(room);
         }
         broadcastRoomStats(streamId);
       }
@@ -169,7 +191,7 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
 
 export function attachLiveWebSocketServer(server: http.Server): WebSocketServer {
   if (wss) return wss;
-  wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
+  wss = new WebSocketServer({ noServer: true, maxPayload: 2 * 1024 * 1024 });
 
   server.on('upgrade', (request, socket, head) => {
     try {
@@ -275,6 +297,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           stream: dto,
           viewerIds: Array.from(room.viewers.keys()),
           chatMessages: record.chatMessages.slice(-80),
+          relayActive: countRelaySubscribers(room) > 0,
         });
 
         broadcastRoomEvent(streamId, { type: 'broadcaster:ready', streamId }, ws);
@@ -292,9 +315,91 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const saved = recordStreamPreviewFrame(ws.streamId, msg?.dataUrl);
         if (!saved) return;
         room.broadcasterLastFrameAt = now;
+        room.latestLiveFrame = saved;
         const record = getStreamRecord(ws.streamId);
         if (record) {
           broadcastLobbyEvent('live:updated', toPublicLiveDto(record));
+        }
+        return;
+      }
+
+      // ---- Broadcaster High-Frequency Live Motion Frame Relay (Fallback for all browsers / iOS / NAT) ----
+      if (type === 'broadcaster:stream_frame') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const now = Date.now();
+        if (now - room.broadcasterLastStreamFrameAt < 90) return; // cap ~11 fps
+        const raw = typeof msg?.dataUrl === 'string' ? msg.dataUrl.trim() : '';
+        if (!raw || raw.length > 260_000 || !/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(raw)) return;
+        room.broadcasterLastStreamFrameAt = now;
+        room.latestLiveFrame = raw;
+        const framePayload = JSON.stringify({
+          type: 'live:frame',
+          streamId: ws.streamId,
+          dataUrl: raw,
+          ts: now,
+        });
+        for (const viewer of room.viewers.values()) {
+          if (viewer.relaySubscribed && viewer.ws.readyState === WebSocket.OPEN) {
+            try {
+              viewer.ws.send(framePayload);
+            } catch {}
+          }
+        }
+        return;
+      }
+
+      // ---- Broadcaster MediaRecorder WebM/MP4 Relay (Smooth Video + Audio through any NAT/Firewall) ----
+      if (type === 'broadcaster:media_init') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const mime = sanitizePlainText(msg?.mime, 80);
+        const data = typeof msg?.data === 'string' ? msg.data : '';
+        if (!data || data.length > 1_400_000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
+        if (!/^video\/(webm|mp4)/i.test(mime)) return;
+        room.relayMime = mime;
+        room.relayInitChunk = data;
+        room.relayRecentChunks = [];
+        const initMsg = JSON.stringify({
+          type: 'live:media_init',
+          streamId: ws.streamId,
+          mime,
+          data,
+        });
+        for (const viewer of room.viewers.values()) {
+          if (viewer.relaySubscribed && viewer.ws.readyState === WebSocket.OPEN) {
+            try {
+              viewer.ws.send(initMsg);
+            } catch {}
+          }
+        }
+        return;
+      }
+
+      if (type === 'broadcaster:media_chunk') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const data = typeof msg?.data === 'string' ? msg.data : '';
+        if (!data || data.length > 1_400_000 || !/^[A-Za-z0-9+/=]+$/.test(data)) return;
+        room.relayRecentChunks.push(data);
+        if (room.relayRecentChunks.length > 4) {
+          room.relayRecentChunks.shift();
+        }
+        const chunkMsg = JSON.stringify({
+          type: 'live:media_chunk',
+          streamId: ws.streamId,
+          mime: room.relayMime,
+          data,
+        });
+        for (const viewer of room.viewers.values()) {
+          if (viewer.relaySubscribed && viewer.ws.readyState === WebSocket.OPEN) {
+            try {
+              viewer.ws.send(chunkMsg);
+            } catch {}
+          }
         }
         return;
       }
@@ -383,6 +488,48 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
       // ---- Viewer Leave ----
       if (type === 'viewer:leave') {
         detachSocketFromRoom(ws);
+        return;
+      }
+
+      // ---- Viewer Relay Subscribe / Unsubscribe ----
+      if (type === 'relay:subscribe') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const viewer = room?.viewers.get(ws.viewerId);
+        if (!room || !viewer) return;
+        viewer.relaySubscribed = true;
+        // Immediately push latest live frame + cached WebM init chunk so viewer gets instant picture
+        const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
+        if (frame) {
+          safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now() });
+        }
+        if (room.relayMime && room.relayInitChunk) {
+          safeSend(ws, {
+            type: 'live:media_init',
+            streamId: ws.streamId,
+            mime: room.relayMime,
+            data: room.relayInitChunk,
+          });
+          for (const chunk of room.relayRecentChunks) {
+            safeSend(ws, {
+              type: 'live:media_chunk',
+              streamId: ws.streamId,
+              mime: room.relayMime,
+              data: chunk,
+            });
+          }
+        }
+        notifyRelayDemand(room);
+        return;
+      }
+
+      if (type === 'relay:unsubscribe') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const viewer = room?.viewers.get(ws.viewerId);
+        if (!room || !viewer) return;
+        viewer.relaySubscribed = false;
+        notifyRelayDemand(room);
         return;
       }
 

@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.0';
+export const APP_VERSION = '1.34.1';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.1',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'رفع مشکل نمایش ویدیوی پخش زنده، افزودن نشانگر چشمک‌زن سایدبار و کلید فعال‌سازی در تنظیمات عمومی',
+    title_en: 'Fix Live Video Playback Relay, Add Blinking Sidebar Dot & General Settings Visibility Toggle',
+    changes: [
+      'رفع کامل مشکل گیر کردن پخش زنده روی «اتصال مجدد» با افزودن صف‌بندی کاندیدهای ICE، پشتیبانی از مسیر جایگزین WebRTC track و رله خودکار ویدیو و تصویر لحظه‌ای از طریق سرور (MSE WebM + فریم زنده)',
+      'بازنویسی توضیح بالای صفحه عمومی پخش زنده برای نمایش متن کوتاه و مناسب بینندگان',
+      'افزودن نقطه قرمز چشمک‌زن (Pulsing Red Dot) کنار آیتم «پخش زنده» در سایدبار صفحه اصلی هنگام فعال بودن هر پخش زنده',
+      'افزودن کلید فعال/غیرفعال‌سازی بخش «پخش زنده» در سایدبار و صفحه اصلی همراه با امکان تغییر نام آیتم منو در تنظیمات عمومی',
+    ],
+    changes_en: [
+      'Fixed live playback getting stuck on reconnecting by adding ICE candidate queueing, track-only fallback, and automatic server-relayed playback (MSE WebM + live motion frames)',
+      'Updated the public Live Broadcasts header subtitle to concise viewer-friendly copy',
+      'Added a pulsing red indicator dot right beside the Live menu item in both expanded and compact sidebar views whenever a stream is active',
+      'Added a General Settings toggle to enable/disable the Live section across the sidebar and public portal along with a customizable sidebar label',
+    ],
+  },
   {
     version: '1.34.0',
     releaseDate: '2026-12-31',

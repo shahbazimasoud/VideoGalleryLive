@@ -23,6 +23,8 @@ export interface VideoGallerySettings {
   publicGalleryFooterText?: string;
   publicVideosNavLabel?: string;
   publicPodcastsNavLabel?: string;
+  publicLiveEnabled?: boolean;
+  publicLiveNavLabel?: string;
   publicSidebarChannelsTitle?: string;
   publicSidebarPodcastChannelsTitle?: string;
   publicVideosSectionTitle?: string;
@@ -252,6 +254,8 @@ const DEFAULT_SETTINGS: VideoGallerySettings = {
   publicGalleryFooterText: '',
   publicVideosNavLabel: '',
   publicPodcastsNavLabel: '',
+  publicLiveEnabled: true,
+  publicLiveNavLabel: '',
   publicSidebarChannelsTitle: '',
   publicSidebarPodcastChannelsTitle: '',
   publicVideosSectionTitle: '',
@@ -935,6 +939,14 @@ export async function updateGallerySettings(
       patch.publicPodcastsNavLabel !== undefined
         ? String(patch.publicPodcastsNavLabel).trim().slice(0, 80)
         : current.publicPodcastsNavLabel || '',
+    publicLiveEnabled:
+      patch.publicLiveEnabled !== undefined
+        ? Boolean(patch.publicLiveEnabled)
+        : current.publicLiveEnabled !== false,
+    publicLiveNavLabel:
+      patch.publicLiveNavLabel !== undefined
+        ? String(patch.publicLiveNavLabel).trim().slice(0, 80)
+        : current.publicLiveNavLabel || '',
     publicSidebarChannelsTitle:
       patch.publicSidebarChannelsTitle !== undefined
         ? String(patch.publicSidebarChannelsTitle).trim().slice(0, 120)
@@ -2106,6 +2118,8 @@ export function sanitizePublicSettings(settings: VideoGallerySettings) {
     publicGalleryFooterText: settings.publicGalleryFooterText || '',
     publicVideosNavLabel: settings.publicVideosNavLabel || '',
     publicPodcastsNavLabel: settings.publicPodcastsNavLabel || '',
+    publicLiveEnabled: settings.publicLiveEnabled !== false,
+    publicLiveNavLabel: settings.publicLiveNavLabel || '',
     publicSidebarChannelsTitle: settings.publicSidebarChannelsTitle || '',
     publicSidebarPodcastChannelsTitle: settings.publicSidebarPodcastChannelsTitle || '',
     publicVideosSectionTitle: settings.publicVideosSectionTitle || '',

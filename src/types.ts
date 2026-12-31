@@ -1188,6 +1188,8 @@ export interface VideoGallerySettings {
   publicGalleryFooterText?: string;
   publicVideosNavLabel?: string;
   publicPodcastsNavLabel?: string;
+  publicLiveEnabled?: boolean;
+  publicLiveNavLabel?: string;
   publicSidebarChannelsTitle?: string;
   publicSidebarPodcastChannelsTitle?: string;
   publicVideosSectionTitle?: string;

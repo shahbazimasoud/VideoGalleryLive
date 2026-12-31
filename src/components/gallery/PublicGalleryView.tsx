@@ -307,12 +307,21 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
   const [goLiveOpen, setGoLiveOpen] = useState(false);
   const [canGoLive, setCanGoLive] = useState(false);
 
+  const liveEnabled = settings?.publicLiveEnabled !== false;
   const activeLiveCount = useMemo(
-    () => liveStreams.filter((s) => s.status === 'live').length,
-    [liveStreams]
+    () => (liveEnabled ? liveStreams.filter((s) => s.status === 'live').length : 0),
+    [liveEnabled, liveStreams]
   );
 
   useEffect(() => {
+    if (!liveEnabled) {
+      setLiveStreams([]);
+      setActiveLiveStream(null);
+      setGoLiveOpen(false);
+      setFeedFilter((prev) => (prev === 'live' ? 'home' : prev));
+      return;
+    }
+
     let active = true;
     fetchLiveStreams({ status: 'all' })
       .then((data) => {
@@ -376,10 +385,10 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
         ws?.close();
       } catch {}
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, liveEnabled]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !liveEnabled) {
       setCanGoLive(false);
       return;
     }
@@ -394,7 +403,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
     return () => {
       active = false;
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, liveEnabled]);
 
   // Keep URL query parameters synchronized with active public view so F5 refreshes in place
   useEffect(() => {
@@ -834,6 +843,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
   const customFooterText = (settings?.publicGalleryFooterText || '').trim();
   const videosNavLabel = (settings?.publicVideosNavLabel || '').trim() || (isEn ? 'Videos' : 'ویدیوها');
   const podcastsNavLabel = (settings?.publicPodcastsNavLabel || '').trim() || (isEn ? 'Podcasts' : 'پادکست‌ها');
+  const liveNavLabel = (settings?.publicLiveNavLabel || '').trim() || (isEn ? 'Live' : 'پخش زنده');
   const sidebarChannelsTitle =
     (settings?.publicSidebarChannelsTitle || '').trim() ||
     (isEn ? 'Departments & Channels' : 'کانال‌ها و واحدهای سازمانی');
@@ -1072,7 +1082,9 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
 
   const sidebarItems: { id: FeedFilter; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'home', label: videosNavLabel, icon: Video },
-    { id: 'live', label: isEn ? 'Live' : 'پخش زنده', icon: Radio, badge: activeLiveCount },
+    ...(liveEnabled
+      ? [{ id: 'live' as FeedFilter, label: liveNavLabel, icon: Radio, badge: activeLiveCount }]
+      : []),
     ...(podcastSettings?.publicPodcastEnabled !== false
       ? [{ id: 'podcasts' as FeedFilter, label: podcastsNavLabel, icon: Headphones }]
       : []),
@@ -1092,6 +1104,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
         {sidebarItems.map((item) => {
           const Icon = item.icon;
           const active = selectedCategoryId === 'all' && feedFilter === item.id;
+          const isLiveActive = item.id === 'live' && (item.badge || 0) > 0;
           return (
             <button
               key={item.id}
@@ -1106,23 +1119,42 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
             >
               <Icon
                 className={`w-5 h-5 shrink-0 ${
-                  item.id === 'live' && (active || (item.badge || 0) > 0)
-                    ? 'text-rose-500 animate-pulse'
+                  item.id === 'live' && (active || isLiveActive)
+                    ? 'text-rose-500'
                     : active && item.id === 'trending'
                     ? 'text-rose-500'
                     : ''
                 }`}
               />
-              <span className={compact ? 'truncate max-w-full' : 'truncate flex-1 text-start'}>
-                {item.label}
-              </span>
+              {compact ? (
+                <span className="truncate max-w-full">{item.label}</span>
+              ) : (
+                <span className="flex items-center gap-2 min-w-0 flex-1 text-start">
+                  <span className="truncate">{item.label}</span>
+                  {isLiveActive && (
+                    <span
+                      className="relative flex h-2.5 w-2.5 shrink-0"
+                      aria-label={isEn ? 'Live broadcast active' : 'پخش زنده فعال'}
+                    >
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-85" />
+                      <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)]" />
+                    </span>
+                  )}
+                </span>
+              )}
               {!compact && (item.badge || 0) > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums leading-none">
                   {item.badge}
                 </span>
               )}
-              {compact && (item.badge || 0) > 0 && (
-                <span className="absolute top-2 end-2 w-2 h-2 rounded-full bg-rose-600 animate-pulse" />
+              {compact && isLiveActive && (
+                <span
+                  className="absolute top-2 end-2 flex h-2.5 w-2.5"
+                  aria-label={isEn ? 'Live broadcast active' : 'پخش زنده فعال'}
+                >
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-85" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.85)]" />
+                </span>
               )}
             </button>
           );
@@ -1360,7 +1392,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
   );
 
   const isPodcastView = feedFilter === 'podcasts' && selectedCategoryId === 'all';
-  const isLiveView = feedFilter === 'live' && selectedCategoryId === 'all';
+  const isLiveView = liveEnabled && feedFilter === 'live' && selectedCategoryId === 'all';
   const showSpotlight =
     !isPodcastView &&
     !isLiveView &&
@@ -1541,7 +1573,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
             </button>
           )}
 
-          {isAuthenticated && canGoLive && (
+          {liveEnabled && isAuthenticated && canGoLive && (
             <button
               type="button"
               onClick={() => setGoLiveOpen(true)}
@@ -1699,19 +1731,21 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
               />
             ) : (
             <>
-            <LiveBroadcastsSection
-              mode="shelf"
-              streams={
-                activeCategory
-                  ? liveStreams.filter((s) => s.categoryId === activeCategory.id)
-                  : liveStreams
-              }
-              isEn={isEn}
-              isLightMode={isLightMode}
-              channelTitle={activeCategory?.name}
-              onSelectStream={(s) => setActiveLiveStream(s)}
-              onViewAllLive={() => selectFeed('live')}
-            />
+            {liveEnabled && (
+              <LiveBroadcastsSection
+                mode="shelf"
+                streams={
+                  activeCategory
+                    ? liveStreams.filter((s) => s.categoryId === activeCategory.id)
+                    : liveStreams
+                }
+                isEn={isEn}
+                isLightMode={isLightMode}
+                channelTitle={activeCategory?.name}
+                onSelectStream={(s) => setActiveLiveStream(s)}
+                onViewAllLive={() => selectFeed('live')}
+              />
+            )}
             {error && (
               <div className="px-4 py-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-sm flex items-center justify-between gap-3">
                 <span>{error}</span>
@@ -3300,7 +3334,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
       />
 
       {/* Live Stream Viewer Modal */}
-      {activeLiveStream && (
+      {liveEnabled && activeLiveStream && (
         <LiveStreamViewerModal
           streamId={activeLiveStream.id}
           initialStream={activeLiveStream}
@@ -3314,7 +3348,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
 
       {/* Go Live Studio Modal (for mobile & laptop broadcasters) */}
       <GoLiveStudioModal
-        open={goLiveOpen}
+        open={liveEnabled && goLiveOpen}
         isLightMode={isLightMode}
         isRtl={isRtl}
         isEn={isEn}

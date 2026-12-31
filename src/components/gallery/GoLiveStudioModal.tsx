@@ -120,11 +120,16 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const pendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const iceServersRef = useRef<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
   const activeStreamIdRef = useRef<string | null>(null);
   const broadcasterKeyRef = useRef<string>('');
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
+  const relayDemandRef = useRef(false);
+  const relayRecorderRef = useRef<MediaRecorder | null>(null);
+  const relayFrameIntervalRef = useRef<number | null>(null);
+  const startRelayStreamingRef = useRef<() => void>(() => {});
   const frameIntervalRef = useRef<number | null>(null);
   const timerIntervalRef = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -152,6 +157,129 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     setScreenSharing(false);
   }, []);
 
+  const stopRelayStreaming = useCallback(() => {
+    if (relayFrameIntervalRef.current !== null) {
+      window.clearInterval(relayFrameIntervalRef.current);
+      relayFrameIntervalRef.current = null;
+    }
+    const rRec = relayRecorderRef.current;
+    relayRecorderRef.current = null;
+    if (rRec && rRec.state !== 'inactive') {
+      try {
+        rRec.ondataavailable = null;
+        rRec.stop();
+      } catch {}
+    }
+  }, []);
+
+  const blobToBase64 = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+
+  const sendRelayMotionFrame = useCallback(() => {
+    const video = previewVideoRef.current;
+    const ws = wsRef.current;
+    const streamId = activeStreamIdRef.current;
+    if (!video || !ws || ws.readyState !== WebSocket.OPEN || !streamId) return;
+    if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+    if (ws.bufferedAmount > 900_000) return; // avoid clogging slow uplinks
+    try {
+      const targetW = 640;
+      const targetH = Math.max(200, Math.round((video.videoHeight / video.videoWidth) * targetW));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.56);
+      if (dataUrl.length < 245_000) {
+        ws.send(JSON.stringify({ type: 'broadcaster:stream_frame', streamId, dataUrl }));
+      }
+    } catch {}
+  }, []);
+
+  const startRelayStreaming = useCallback(() => {
+    stopRelayStreaming();
+    const stream = localStreamRef.current;
+    const ws = wsRef.current;
+    const streamId = activeStreamIdRef.current;
+    if (!stream || !ws || ws.readyState !== WebSocket.OPEN || !streamId) return;
+
+    // 1. Always start smooth live motion frames (works on 100% of browsers including iOS Safari & strict NAT)
+    sendRelayMotionFrame();
+    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 130);
+
+    // 2. Also stream WebM/MP4 MediaRecorder chunks for smooth video + audio on MSE-capable browsers
+    if (typeof MediaRecorder === 'undefined') return;
+    const mimeCandidates = [
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    let chosenMime = '';
+    for (const m of mimeCandidates) {
+      if (MediaRecorder.isTypeSupported?.(m)) {
+        chosenMime = m;
+        break;
+      }
+    }
+    if (!chosenMime) return;
+
+    try {
+      const rec = new MediaRecorder(stream, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 650_000,
+        audioBitsPerSecond: 64_000,
+      });
+      let sentInit = false;
+      rec.ondataavailable = async (ev) => {
+        if (!ev.data || ev.data.size === 0) return;
+        const activeWs = wsRef.current;
+        const sid = activeStreamIdRef.current;
+        if (!activeWs || activeWs.readyState !== WebSocket.OPEN || !sid) return;
+        if (ev.data.size > 950_000) return;
+        if (activeWs.bufferedAmount > 1_200_000) return;
+        try {
+          const b64 = await blobToBase64(ev.data);
+          if (!sentInit) {
+            sentInit = true;
+            activeWs.send(
+              JSON.stringify({
+                type: 'broadcaster:media_init',
+                streamId: sid,
+                mime: chosenMime,
+                data: b64,
+              })
+            );
+          } else {
+            activeWs.send(
+              JSON.stringify({
+                type: 'broadcaster:media_chunk',
+                streamId: sid,
+                data: b64,
+              })
+            );
+          }
+        } catch {}
+      };
+      rec.start(750);
+      relayRecorderRef.current = rec;
+    } catch {}
+  }, [stopRelayStreaming, sendRelayMotionFrame]);
+
+  useEffect(() => {
+    startRelayStreamingRef.current = startRelayStreaming;
+  }, [startRelayStreaming]);
+
   const closeAllPeerConnections = useCallback(() => {
     for (const pc of peerConnectionsRef.current.values()) {
       try {
@@ -159,9 +287,12 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       } catch {}
     }
     peerConnectionsRef.current.clear();
+    pendingIceRef.current.clear();
   }, []);
 
   const clearTimersAndWs = useCallback(() => {
+    relayDemandRef.current = false;
+    stopRelayStreaming();
     if (frameIntervalRef.current !== null) {
       window.clearInterval(frameIntervalRef.current);
       frameIntervalRef.current = null;
@@ -177,7 +308,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       wsRef.current = null;
     }
     setWsConnected(false);
-  }, []);
+  }, [stopRelayStreaming]);
 
   const stopRecordingAndPrepareDownload = useCallback(() => {
     const rec = recorderRef.current;
@@ -295,6 +426,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         if (activeStreamIdRef.current) {
           if (newVideoTrack) await replaceOutgoingVideoTrack(newVideoTrack);
           if (newAudioTrack) await replaceOutgoingAudioTrack(newAudioTrack);
+          if (relayDemandRef.current) {
+            window.setTimeout(() => startRelayStreamingRef.current(), 120);
+          }
         }
 
         if (screenTrackRef.current) {
@@ -588,6 +722,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       }
       if (activeStreamIdRef.current) {
         await replaceOutgoingVideoTrack(dispTrack);
+        if (relayDemandRef.current) {
+          window.setTimeout(() => startRelayStreamingRef.current(), 120);
+        }
       }
 
       dispTrack.onended = () => {
@@ -723,6 +860,22 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           if (Array.isArray(msg.chatMessages)) {
             setChatMessages(msg.chatMessages);
           }
+          if (msg.relayActive) {
+            relayDemandRef.current = true;
+            startRelayStreaming();
+          }
+          return;
+        }
+        if (msg.type === 'relay:demand') {
+          const want = Boolean(msg.active);
+          relayDemandRef.current = want;
+          if (want) {
+            if (!relayRecorderRef.current && relayFrameIntervalRef.current === null) {
+              startRelayStreaming();
+            }
+          } else {
+            stopRelayStreaming();
+          }
           return;
         }
         if (msg.type === 'viewer:joined' && msg.viewerId) {
@@ -730,30 +883,45 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           return;
         }
         if (msg.type === 'viewer:left' && msg.viewerId) {
-          const pc = peerConnectionsRef.current.get(String(msg.viewerId));
+          const vid = String(msg.viewerId);
+          pendingIceRef.current.delete(vid);
+          const pc = peerConnectionsRef.current.get(vid);
           if (pc) {
             try {
               pc.close();
             } catch {}
-            peerConnectionsRef.current.delete(String(msg.viewerId));
+            peerConnectionsRef.current.delete(vid);
           }
           return;
         }
         if (msg.type === 'webrtc:answer' && msg.viewerId && msg.sdp) {
-          const pc = peerConnectionsRef.current.get(String(msg.viewerId));
+          const vid = String(msg.viewerId);
+          const pc = peerConnectionsRef.current.get(vid);
           if (pc) {
             try {
               await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+              const queued = pendingIceRef.current.get(vid) || [];
+              pendingIceRef.current.delete(vid);
+              for (const cand of queued) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(cand));
+                } catch {}
+              }
             } catch {}
           }
           return;
         }
         if (msg.type === 'webrtc:ice' && msg.viewerId && msg.candidate) {
-          const pc = peerConnectionsRef.current.get(String(msg.viewerId));
-          if (pc) {
+          const vid = String(msg.viewerId);
+          const pc = peerConnectionsRef.current.get(vid);
+          if (pc && pc.remoteDescription) {
             try {
               await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
             } catch {}
+          } else {
+            const list = pendingIceRef.current.get(vid) || [];
+            if (list.length < 40) list.push(msg.candidate);
+            pendingIceRef.current.set(vid, list);
           }
           return;
         }

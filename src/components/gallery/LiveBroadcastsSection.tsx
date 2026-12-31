@@ -210,8 +210,8 @@ export const LiveBroadcastsSection: React.FC<LiveBroadcastsSectionProps> = ({
             </div>
             <p className={`text-xs sm:text-sm max-w-2xl ${mutedText}`}>
               {isEn
-                ? 'Start a live video stream straight from your phone camera, built-in webcam, or external USB camera and interact in real time.'
-                : 'مستقیم با دوربین گوشی موبایل (جلو/عقب) یا لپ‌تاپ (وب‌کم داخلی یا دوربین USB اکسترنال) در کانال خود لایو بگذارید و هم‌زمان با بینندگان گفتگو کنید.'}
+                ? 'Active and recent live broadcasts across channels.'
+                : 'پخش‌های زنده فعال و اخیر کانال‌ها'}
             </p>
           </div>
         </div>

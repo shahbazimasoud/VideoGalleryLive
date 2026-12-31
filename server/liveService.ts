@@ -79,6 +79,7 @@ export interface ViewerSession {
   joinedAt: number;
   lastChatAt: number;
   lastLikeAt: number;
+  relaySubscribed?: boolean;
 }
 
 export interface ActiveRoomRuntime {
@@ -86,6 +87,11 @@ export interface ActiveRoomRuntime {
   broadcasterWs: WebSocket | null;
   broadcasterLastChatAt: number;
   broadcasterLastFrameAt: number;
+  broadcasterLastStreamFrameAt: number;
+  relayMime: string | null;
+  relayInitChunk: string | null;
+  relayRecentChunks: string[];
+  latestLiveFrame: string | null;
   viewers: Map<string, ViewerSession>;
   seenViewerIds: Set<string>;
 }
@@ -195,6 +201,11 @@ export function getOrCreateRoom(streamId: string): ActiveRoomRuntime {
       broadcasterWs: null,
       broadcasterLastChatAt: 0,
       broadcasterLastFrameAt: 0,
+      broadcasterLastStreamFrameAt: 0,
+      relayMime: null,
+      relayInitChunk: null,
+      relayRecentChunks: [],
+      latestLiveFrame: null,
       viewers: new Map(),
       seenViewerIds: new Set(),
     };

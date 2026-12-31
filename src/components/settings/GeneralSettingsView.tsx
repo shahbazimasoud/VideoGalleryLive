@@ -321,6 +321,8 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
     publicGalleryFooterText: string;
     publicVideosNavLabel: string;
     publicPodcastsNavLabel: string;
+    publicLiveEnabled: boolean;
+    publicLiveNavLabel: string;
     publicSidebarChannelsTitle: string;
     publicSidebarPodcastChannelsTitle: string;
     publicVideosSectionTitle: string;
@@ -333,6 +335,8 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
     publicGalleryFooterText: '',
     publicVideosNavLabel: '',
     publicPodcastsNavLabel: '',
+    publicLiveEnabled: true,
+    publicLiveNavLabel: '',
     publicSidebarChannelsTitle: '',
     publicSidebarPodcastChannelsTitle: '',
     publicVideosSectionTitle: '',
@@ -366,6 +370,8 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
         publicGalleryFooterText: s.publicGalleryFooterText || '',
         publicVideosNavLabel: s.publicVideosNavLabel || '',
         publicPodcastsNavLabel: s.publicPodcastsNavLabel || '',
+        publicLiveEnabled: s.publicLiveEnabled !== false,
+        publicLiveNavLabel: s.publicLiveNavLabel || '',
         publicSidebarChannelsTitle: s.publicSidebarChannelsTitle || '',
         publicSidebarPodcastChannelsTitle: s.publicSidebarPodcastChannelsTitle || '',
         publicVideosSectionTitle: s.publicVideosSectionTitle || '',
@@ -404,6 +410,8 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
             publicGalleryFooterText: galleryTextForm.publicGalleryFooterText,
             publicVideosNavLabel: galleryTextForm.publicVideosNavLabel,
             publicPodcastsNavLabel: galleryTextForm.publicPodcastsNavLabel,
+            publicLiveEnabled: galleryTextForm.publicLiveEnabled,
+            publicLiveNavLabel: galleryTextForm.publicLiveNavLabel,
             publicSidebarChannelsTitle: galleryTextForm.publicSidebarChannelsTitle,
             publicSidebarPodcastChannelsTitle: galleryTextForm.publicSidebarPodcastChannelsTitle,
             publicVideosSectionTitle: galleryTextForm.publicVideosSectionTitle,
@@ -419,6 +427,8 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
                 publicGalleryFooterText: s.publicGalleryFooterText || '',
                 publicVideosNavLabel: s.publicVideosNavLabel || '',
                 publicPodcastsNavLabel: s.publicPodcastsNavLabel || '',
+                publicLiveEnabled: s.publicLiveEnabled !== false,
+                publicLiveNavLabel: s.publicLiveNavLabel || '',
                 publicSidebarChannelsTitle: s.publicSidebarChannelsTitle || '',
                 publicSidebarPodcastChannelsTitle: s.publicSidebarPodcastChannelsTitle || '',
                 publicVideosSectionTitle: s.publicVideosSectionTitle || '',
@@ -704,6 +714,8 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
           publicGalleryFooterText: galleryTextForm.publicGalleryFooterText,
           publicVideosNavLabel: galleryTextForm.publicVideosNavLabel,
           publicPodcastsNavLabel: galleryTextForm.publicPodcastsNavLabel,
+          publicLiveEnabled: galleryTextForm.publicLiveEnabled,
+          publicLiveNavLabel: galleryTextForm.publicLiveNavLabel,
           publicSidebarChannelsTitle: galleryTextForm.publicSidebarChannelsTitle,
           publicSidebarPodcastChannelsTitle: galleryTextForm.publicSidebarPodcastChannelsTitle,
           publicVideosSectionTitle: galleryTextForm.publicVideosSectionTitle,
@@ -2392,6 +2404,87 @@ export const GeneralSettingsView: React.FC<GeneralSettingsViewProps> = ({
                             }}
                             placeholder={isEn ? 'Podcasts' : 'پادکست‌ها'}
                             className={`w-full px-3.5 py-2 rounded-xl text-xs sm:text-sm border transition focus:outline-none focus:border-emerald-500 ${
+                              isLightMode
+                                ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                                : 'bg-slate-900 border-white/10 text-white placeholder:text-slate-500'
+                            }`}
+                          />
+                        </div>
+                        <div className="md:col-span-2 pt-2">
+                          <div
+                            className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                              isLightMode
+                                ? 'bg-slate-50/80 border-slate-200'
+                                : 'bg-slate-900/60 border-white/10'
+                            }`}
+                          >
+                            <div className="space-y-0.5">
+                              <div className={`text-xs sm:text-sm font-semibold ${isLightMode ? 'text-slate-900' : 'text-white'}`}>
+                                {isEn ? 'Enable Live Streaming Section' : 'فعال بودن بخش «پخش زنده» در صفحه اصلی و سایدبار'}
+                              </div>
+                              <p className={`text-[11px] sm:text-xs ${isLightMode ? 'text-slate-500' : 'text-slate-400'}`}>
+                                {isEn
+                                  ? 'Show or hide the Live menu item in the public sidebar, the Live shelf on home, and the Go Live button in the header.'
+                                  : 'در صورت غیرفعال کردن، آیتم پخش زنده از سایدبار صفحه اصلی، بخش پخش‌های زنده و دکمه شروع لایو در هدر نمایش داده نمی‌شود.'}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={galleryTextForm.publicLiveEnabled}
+                              onClick={() => {
+                                setGalleryTextForm({
+                                  ...galleryTextForm,
+                                  publicLiveEnabled: !galleryTextForm.publicLiveEnabled,
+                                });
+                                setGalleryTextDirty(true);
+                              }}
+                              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                galleryTextForm.publicLiveEnabled
+                                  ? 'bg-emerald-600'
+                                  : isLightMode
+                                  ? 'bg-slate-300'
+                                  : 'bg-slate-700'
+                              }`}
+                              title={
+                                galleryTextForm.publicLiveEnabled
+                                  ? isEn
+                                    ? 'Live enabled'
+                                    : 'فعال'
+                                  : isEn
+                                  ? 'Live disabled'
+                                  : 'غیرفعال'
+                              }
+                            >
+                              <span
+                                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                  galleryTextForm.publicLiveEnabled
+                                    ? !isEn
+                                      ? '-translate-x-6'
+                                      : 'translate-x-6'
+                                    : !isEn
+                                    ? '-translate-x-1'
+                                    : 'translate-x-1'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+                        <div className="space-y-1.5">
+                          <label className={`text-xs font-semibold block ${isLightMode ? 'text-slate-700' : 'text-slate-300'}`}>
+                            {isEn ? 'Sidebar "Live" Item Label' : 'نام آیتم «پخش زنده» در منوی سایدبار'}
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={80}
+                            value={galleryTextForm.publicLiveNavLabel}
+                            onChange={(e) => {
+                              setGalleryTextForm({ ...galleryTextForm, publicLiveNavLabel: e.target.value });
+                              setGalleryTextDirty(true);
+                            }}
+                            disabled={!galleryTextForm.publicLiveEnabled}
+                            placeholder={isEn ? 'Live' : 'پخش زنده'}
+                            className={`w-full px-3.5 py-2 rounded-xl text-xs sm:text-sm border transition focus:outline-none focus:border-emerald-500 disabled:opacity-50 ${
                               isLightMode
                                 ? 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
                                 : 'bg-slate-900 border-white/10 text-white placeholder:text-slate-500'

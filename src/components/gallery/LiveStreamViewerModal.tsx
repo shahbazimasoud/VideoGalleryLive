@@ -39,6 +39,8 @@ interface LiveStreamViewerModalProps {
   onClose: () => void;
 }
 
+type PlaybackTransport = 'connecting' | 'webrtc' | 'mse' | 'frames';
+
 function getOrCreateViewerId(): string {
   try {
     const key = 'vg_live_viewer_id';
@@ -50,6 +52,16 @@ function getOrCreateViewerId(): string {
   } catch {
     return `v-${Math.random().toString(36).slice(2, 12)}`;
   }
+}
+
+function base64ToUint8Array(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
 }
 
 export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
@@ -77,20 +89,201 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const [viewerCount, setViewerCount] = useState(initialStream?.viewerCount || 0);
   const [likesCount, setLikesCount] = useState(initialStream?.likesCount || 0);
   const [broadcasterOnline, setBroadcasterOnline] = useState(initialStream?.broadcasterOnline ?? true);
-  const [videoConnected, setVideoConnected] = useState(false);
+  const [transport, setTransport] = useState<PlaybackTransport>('connecting');
+  const [liveFrameSrc, setLiveFrameSrc] = useState<string | null>(
+    initialStream?.previewImageDataUrl || null
+  );
   const [muted, setMuted] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [likeCooldown, setLikeCooldown] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(initialStream?.durationSeconds || 0);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
+  const mseVideoRef = useRef<HTMLVideoElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const remoteStreamRef = useRef<MediaStream | null>(null);
   const iceServersRef = useRef<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const viewerIdRef = useRef<string>(getOrCreateViewerId());
+  const transportRef = useRef<PlaybackTransport>('connecting');
+  const relaySubscribedRef = useRef(false);
+  const fallbackTimerRef = useRef<number | null>(null);
+
+  // MSE state refs
+  const mediaSourceRef = useRef<MediaSource | null>(null);
+  const sourceBufferRef = useRef<SourceBuffer | null>(null);
+  const mseQueueRef = useRef<Uint8Array[]>([]);
+  const mseUrlRef = useRef<string | null>(null);
+  const mseMimeRef = useRef<string | null>(null);
+  const mseReadyRef = useRef(false);
+  const mseBrokenRef = useRef(false);
+
+  const setActiveTransport = useCallback((next: PlaybackTransport) => {
+    transportRef.current = next;
+    setTransport(next);
+  }, []);
+
+  const teardownMse = useCallback(() => {
+    mseReadyRef.current = false;
+    mseQueueRef.current = [];
+    sourceBufferRef.current = null;
+    if (mediaSourceRef.current) {
+      try {
+        if (mediaSourceRef.current.readyState === 'open') {
+          mediaSourceRef.current.endOfStream();
+        }
+      } catch {}
+      mediaSourceRef.current = null;
+    }
+    if (mseVideoRef.current) {
+      try {
+        mseVideoRef.current.pause();
+        mseVideoRef.current.removeAttribute('src');
+        mseVideoRef.current.load();
+      } catch {}
+    }
+    if (mseUrlRef.current) {
+      try {
+        URL.revokeObjectURL(mseUrlRef.current);
+      } catch {}
+      mseUrlRef.current = null;
+    }
+    mseMimeRef.current = null;
+  }, []);
+
+  const flushMseQueue = useCallback(() => {
+    const sb = sourceBufferRef.current;
+    const ms = mediaSourceRef.current;
+    if (!sb || !ms || ms.readyState !== 'open' || sb.updating) return;
+    if (mseQueueRef.current.length === 0) return;
+
+    const nextChunk = mseQueueRef.current.shift()!;
+    try {
+      sb.appendBuffer(nextChunk as unknown as BufferSource);
+      const vid = mseVideoRef.current;
+      if (vid && vid.buffered && vid.buffered.length > 0) {
+        const end = vid.buffered.end(vid.buffered.length - 1);
+        // Keep latency low by jumping near the live edge if behind by >3.5s
+        if (end - vid.currentTime > 3.5) {
+          try {
+            vid.currentTime = Math.max(0, end - 0.5);
+          } catch {}
+        }
+        // Trim old buffer to keep memory small
+        if (vid.buffered.length > 0 && end - vid.buffered.start(0) > 25 && !sb.updating) {
+          try {
+            sb.remove(vid.buffered.start(0), end - 12);
+          } catch {}
+        }
+      }
+      if (vid && vid.paused && transportRef.current !== 'webrtc') {
+        vid
+          .play()
+          .then(() => {
+            setAutoplayBlocked(false);
+            if (transportRef.current !== 'webrtc') {
+              mseReadyRef.current = true;
+              setActiveTransport('mse');
+            }
+          })
+          .catch(() => {
+            // Try muted autoplay so video always shows immediately
+            vid.muted = true;
+            setMuted(true);
+            vid
+              .play()
+              .then(() => {
+                setAutoplayBlocked(true);
+                if (transportRef.current !== 'webrtc') {
+                  mseReadyRef.current = true;
+                  setActiveTransport('mse');
+                }
+              })
+              .catch(() => {});
+          });
+      }
+    } catch {
+      // Mark MSE broken and fall back seamlessly to live JPEG motion frames
+      mseBrokenRef.current = true;
+      teardownMse();
+      if (transportRef.current !== 'webrtc') {
+        setActiveTransport('frames');
+      }
+    }
+  }, [setActiveTransport, teardownMse]);
+
+  const initMseWithHeader = useCallback(
+    (mime: string, initB64: string) => {
+      if (mseBrokenRef.current || transportRef.current === 'webrtc') return;
+      if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(mime)) {
+        mseBrokenRef.current = true;
+        return;
+      }
+
+      const initBytes = base64ToUint8Array(initB64);
+
+      if (mediaSourceRef.current && mseMimeRef.current === mime && sourceBufferRef.current) {
+        return;
+      }
+
+      teardownMse();
+      mseMimeRef.current = mime;
+
+      const ms = new MediaSource();
+      mediaSourceRef.current = ms;
+      const objUrl = URL.createObjectURL(ms);
+      mseUrlRef.current = objUrl;
+
+      if (mseVideoRef.current) {
+        mseVideoRef.current.src = objUrl;
+      }
+
+      ms.addEventListener('sourceopen', () => {
+        if (mediaSourceRef.current !== ms) return;
+        try {
+          try {
+            ms.duration = Infinity;
+          } catch {}
+          const sb = ms.addSourceBuffer(mime);
+          sb.mode = 'sequence';
+          sourceBufferRef.current = sb;
+          sb.addEventListener('updateend', () => {
+            flushMseQueue();
+          });
+          mseQueueRef.current.unshift(initBytes);
+          flushMseQueue();
+        } catch {
+          mseBrokenRef.current = true;
+          teardownMse();
+          if (transportRef.current !== 'webrtc') {
+            setActiveTransport('frames');
+          }
+        }
+      });
+    },
+    [flushMseQueue, setActiveTransport, teardownMse]
+  );
+
+  const subscribeRelay = useCallback(() => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (relaySubscribedRef.current) return;
+    relaySubscribedRef.current = true;
+    ws.send(JSON.stringify({ type: 'relay:subscribe', streamId }));
+  }, [streamId]);
+
+  const unsubscribeRelay = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN && relaySubscribedRef.current) {
+      ws.send(JSON.stringify({ type: 'relay:unsubscribe', streamId }));
+    }
+    relaySubscribedRef.current = false;
+    teardownMse();
+  }, [streamId, teardownMse]);
 
   const closePc = useCallback(() => {
     if (pcRef.current) {
@@ -99,7 +292,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       } catch {}
       pcRef.current = null;
     }
-    setVideoConnected(false);
+    pendingIceRef.current = [];
+    remoteStreamRef.current = null;
+    if (webrtcVideoRef.current) {
+      webrtcVideoRef.current.srcObject = null;
+    }
   }, []);
 
   const setupPeerConnection = useCallback(() => {
@@ -108,18 +305,44 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     pcRef.current = pc;
 
     pc.ontrack = (ev) => {
-      const [remoteStream] = ev.streams;
-      if (videoRef.current && remoteStream) {
-        videoRef.current.srcObject = remoteStream;
-        videoRef.current
+      let incoming = ev.streams && ev.streams[0];
+      if (!incoming) {
+        if (!remoteStreamRef.current) remoteStreamRef.current = new MediaStream();
+        remoteStreamRef.current.addTrack(ev.track);
+        incoming = remoteStreamRef.current;
+      }
+      const vid = webrtcVideoRef.current;
+      if (vid && incoming) {
+        if (vid.srcObject !== incoming) {
+          vid.srcObject = incoming;
+        }
+        vid
           .play()
           .then(() => {
-            setVideoConnected(true);
+            if (fallbackTimerRef.current !== null) {
+              window.clearTimeout(fallbackTimerRef.current);
+              fallbackTimerRef.current = null;
+            }
+            setActiveTransport('webrtc');
             setAutoplayBlocked(false);
+            unsubscribeRelay();
           })
           .catch(() => {
-            setVideoConnected(true);
-            setAutoplayBlocked(true);
+            // Autoplay with audio may be blocked by mobile browsers — try muted so live picture plays immediately
+            vid.muted = true;
+            setMuted(true);
+            vid
+              .play()
+              .then(() => {
+                if (fallbackTimerRef.current !== null) {
+                  window.clearTimeout(fallbackTimerRef.current);
+                  fallbackTimerRef.current = null;
+                }
+                setActiveTransport('webrtc');
+                setAutoplayBlocked(true);
+                unsubscribeRelay();
+              })
+              .catch(() => {});
           });
       }
     };
@@ -139,25 +362,39 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
-        setVideoConnected(true);
-      } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        setVideoConnected(false);
+        if (fallbackTimerRef.current !== null) {
+          window.clearTimeout(fallbackTimerRef.current);
+          fallbackTimerRef.current = null;
+        }
+      } else if (
+        pc.connectionState === 'failed' ||
+        pc.connectionState === 'disconnected' ||
+        pc.connectionState === 'closed'
+      ) {
+        if (transportRef.current === 'webrtc') {
+          setActiveTransport(mseReadyRef.current ? 'mse' : liveFrameSrc ? 'frames' : 'connecting');
+        }
+        subscribeRelay();
       }
     };
 
     return pc;
-  }, [closePc, streamId]);
+  }, [closePc, liveFrameSrc, setActiveTransport, streamId, subscribeRelay, unsubscribeRelay]);
 
   const requestReconnect = useCallback(() => {
+    mseBrokenRef.current = false;
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       closePc();
       ws.send(JSON.stringify({ type: 'webrtc:request_offer', streamId }));
+      subscribeRelay();
     }
-  }, [closePc, streamId]);
+  }, [closePc, streamId, subscribeRelay]);
 
   useEffect(() => {
     let active = true;
+    mseBrokenRef.current = false;
+    relaySubscribedRef.current = false;
 
     const loadAndConnect = async () => {
       try {
@@ -169,6 +406,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         setBroadcasterOnline(detail.stream.broadcasterOnline);
         setChatMessages(detail.chatMessages || []);
         setElapsedSeconds(detail.stream.durationSeconds || 0);
+        if (detail.stream.previewImageDataUrl) {
+          setLiveFrameSrc(detail.stream.previewImageDataUrl);
+        }
         if (detail.iceServers?.length) {
           iceServersRef.current = detail.iceServers;
         }
@@ -193,6 +433,12 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             token: getAuthToken(),
           })
         );
+        // Fast seamless fallback: if WebRTC hasn't connected within 1.5s, enable server relay automatically
+        fallbackTimerRef.current = window.setTimeout(() => {
+          if (active && transportRef.current !== 'webrtc') {
+            subscribeRelay();
+          }
+        }, 1500);
       };
 
       ws.onmessage = async (ev) => {
@@ -212,6 +458,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           setViewerCount(msg.stream.viewerCount);
           setLikesCount(msg.stream.likesCount);
           setBroadcasterOnline(msg.stream.broadcasterOnline);
+          if (msg.stream.previewImageDataUrl) {
+            setLiveFrameSrc(msg.stream.previewImageDataUrl);
+          }
           if (Array.isArray(msg.chatMessages)) {
             setChatMessages(msg.chatMessages);
           }
@@ -220,17 +469,28 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         if (msg.type === 'broadcaster:ready') {
           setBroadcasterOnline(true);
           ws.send(JSON.stringify({ type: 'webrtc:request_offer', streamId }));
+          if (transportRef.current !== 'webrtc') {
+            subscribeRelay();
+          }
           return;
         }
         if (msg.type === 'broadcaster:offline') {
           setBroadcasterOnline(false);
           closePc();
+          teardownMse();
+          setActiveTransport('connecting');
           return;
         }
         if (msg.type === 'webrtc:offer' && msg.sdp) {
           const pc = setupPeerConnection();
           try {
             await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+            const queued = pendingIceRef.current.splice(0, pendingIceRef.current.length);
+            for (const cand of queued) {
+              try {
+                await pc.addIceCandidate(new RTCIceCandidate(cand));
+              } catch {}
+            }
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
             ws.send(
@@ -243,10 +503,39 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           } catch {}
           return;
         }
-        if (msg.type === 'webrtc:ice' && msg.candidate && pcRef.current) {
-          try {
-            await pcRef.current.addIceCandidate(new RTCIceCandidate(msg.candidate));
-          } catch {}
+        if (msg.type === 'webrtc:ice' && msg.candidate) {
+          const pc = pcRef.current;
+          if (pc && pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+            } catch {}
+          } else if (pendingIceRef.current.length < 40) {
+            pendingIceRef.current.push(msg.candidate);
+          }
+          return;
+        }
+        if (msg.type === 'live:media_init' && msg.mime && msg.data) {
+          if (transportRef.current !== 'webrtc') {
+            initMseWithHeader(String(msg.mime), String(msg.data));
+          }
+          return;
+        }
+        if (msg.type === 'live:media_chunk' && msg.data) {
+          if (transportRef.current !== 'webrtc' && !mseBrokenRef.current && sourceBufferRef.current) {
+            try {
+              const bytes = base64ToUint8Array(String(msg.data));
+              if (mseQueueRef.current.length > 8) mseQueueRef.current.shift();
+              mseQueueRef.current.push(bytes);
+              flushMseQueue();
+            } catch {}
+          }
+          return;
+        }
+        if (msg.type === 'live:frame' && msg.dataUrl) {
+          setLiveFrameSrc(String(msg.dataUrl));
+          if (transportRef.current === 'connecting') {
+            setActiveTransport('frames');
+          }
           return;
         }
         if (msg.type === 'live:stats') {
@@ -261,12 +550,17 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         }
         if (msg.type === 'live:updated' && msg.stream) {
           setStream(msg.stream);
+          if (msg.stream.previewImageDataUrl && transportRef.current === 'connecting') {
+            setLiveFrameSrc(msg.stream.previewImageDataUrl);
+          }
           return;
         }
         if (msg.type === 'live:ended' && msg.stream) {
           setStream(msg.stream);
           setBroadcasterOnline(false);
           closePc();
+          teardownMse();
+          setActiveTransport('connecting');
           return;
         }
         if (msg.type === 'chat:message' && msg.message) {
@@ -281,7 +575,12 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
     return () => {
       active = false;
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       closePc();
+      teardownMse();
       if (wsRef.current) {
         try {
           if (wsRef.current.readyState === WebSocket.OPEN) {
@@ -305,7 +604,6 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     return () => window.clearInterval(timer);
   }, [stream]);
 
-  // Scroll chat to newest message
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages.length]);
@@ -313,13 +611,15 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const handleToggleMute = () => {
     const next = !muted;
     setMuted(next);
-    if (videoRef.current) {
-      videoRef.current.muted = next;
-      if (!next) {
-        videoRef.current.play().catch(() => {});
-        setAutoplayBlocked(false);
-      }
+    if (webrtcVideoRef.current) {
+      webrtcVideoRef.current.muted = next;
+      if (!next && transport === 'webrtc') webrtcVideoRef.current.play().catch(() => {});
     }
+    if (mseVideoRef.current) {
+      mseVideoRef.current.muted = next;
+      if (!next && transport === 'mse') mseVideoRef.current.play().catch(() => {});
+    }
+    if (!next) setAutoplayBlocked(false);
   };
 
   const handleFullscreen = () => {
@@ -390,8 +690,13 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     : 'fixed inset-0 z-[10550] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
 
   const shellCls = fullPage
-    ? `w-full max-w-7xl mx-auto flex-1 flex flex-col p-3 sm:p-5 gap-4`
+    ? 'w-full max-w-7xl mx-auto flex-1 flex flex-col p-3 sm:p-5 gap-4'
     : `w-full max-w-6xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[95vh] ${panelBg}`;
+
+  const isShowingLiveFeed =
+    stream?.status === 'live' &&
+    broadcasterOnline &&
+    (transport === 'webrtc' || transport === 'mse' || (transport === 'frames' && Boolean(liveFrameSrc)));
 
   return (
     <div dir={isRtl ? 'rtl' : 'ltr'} className={wrapperCls}>
@@ -474,20 +779,43 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   ref={playerContainerRef}
                   className="relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10"
                 >
+                  {/* Layer 1: Primary WebRTC Video */}
                   <video
-                    ref={videoRef}
+                    ref={webrtcVideoRef}
                     autoPlay
                     muted={muted}
                     playsInline
-                    className={`w-full h-full object-contain ${videoConnected ? 'opacity-100' : 'opacity-0'}`}
+                    className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+                      transport === 'webrtc' ? 'opacity-100 z-[3]' : 'opacity-0 pointer-events-none z-[1]'
+                    }`}
                   />
 
-                  {/* Preview / Status Fallback Overlay */}
-                  {!videoConnected && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-zinc-950 text-white">
-                      {stream.previewImageDataUrl && (
+                  {/* Layer 2: Server-Relayed MSE Video (smooth video+audio over WebSocket through any NAT/firewall) */}
+                  <video
+                    ref={mseVideoRef}
+                    autoPlay
+                    muted={muted}
+                    playsInline
+                    className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+                      transport === 'mse' ? 'opacity-100 z-[3]' : 'opacity-0 pointer-events-none z-[1]'
+                    }`}
+                  />
+
+                  {/* Layer 3: Universal Live Motion Frame Stream (instant picture on every browser including iOS Safari) */}
+                  {liveFrameSrc && transport === 'frames' && stream.status === 'live' && broadcasterOnline && (
+                    <img
+                      src={liveFrameSrc}
+                      alt={stream.title}
+                      className="absolute inset-0 w-full h-full object-contain z-[2]"
+                    />
+                  )}
+
+                  {/* Status overlay when ended, offline, or still negotiating */}
+                  {!isShowingLiveFeed && (
+                    <div className="absolute inset-0 z-[4] flex flex-col items-center justify-center bg-zinc-950 text-white">
+                      {liveFrameSrc && (
                         <img
-                          src={stream.previewImageDataUrl}
+                          src={liveFrameSrc}
                           alt={stream.title}
                           className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px]"
                         />
@@ -527,7 +855,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                           <>
                             <Loader2 className="w-8 h-8 animate-spin text-rose-500" />
                             <div className="text-xs sm:text-sm">
-                              {isEn ? 'Establishing live video feed...' : 'در حال برقراری تصویر زنده...'}
+                              {isEn ? 'Loading live video...' : 'در حال دریافت تصویر زنده...'}
                             </div>
                             <button
                               type="button"
@@ -543,28 +871,21 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     </div>
                   )}
 
-                  {/* Unmute overlay if autoplay was blocked */}
-                  {autoplayBlocked && videoConnected && (
+                  {/* Unmute overlay if autoplay audio was blocked */}
+                  {autoplayBlocked && (transport === 'webrtc' || transport === 'mse') && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (videoRef.current) {
-                          videoRef.current.muted = false;
-                          videoRef.current.play().catch(() => {});
-                        }
-                        setMuted(false);
-                        setAutoplayBlocked(false);
-                      }}
-                      className="absolute inset-0 m-auto w-fit h-fit px-4 py-2.5 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-2 shadow-xl cursor-pointer"
+                      onClick={() => handleToggleMute()}
+                      className="absolute top-3 end-3 z-[6] px-3 py-1.5 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-lg cursor-pointer"
                     >
-                      <Volume2 className="w-4 h-4" />
-                      <span>{isEn ? 'Tap to play live audio' : 'برای پخش صدا کلیک کنید'}</span>
+                      <Volume2 className="w-3.5 h-3.5" />
+                      <span>{isEn ? 'Unmute audio' : 'پخش صدا'}</span>
                     </button>
                   )}
 
                   {/* Player bottom controls */}
                   {stream.status === 'live' && (
-                    <div className="absolute bottom-0 inset-x-0 px-3 py-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-center justify-between gap-2 text-white">
+                    <div className="absolute bottom-0 inset-x-0 z-[6] px-3 py-2 bg-gradient-to-t from-black/80 via-black/35 to-transparent flex items-center justify-between gap-2 text-white">
                       <div className="flex items-center gap-2 text-xs tabular-nums">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-600 font-bold text-[10px]">
                           <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -580,19 +901,21 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                         <button
                           type="button"
                           onClick={requestReconnect}
-                          title={isEn ? 'Reconnect video' : 'اتصال مجدد'}
+                          title={isEn ? 'Refresh stream' : 'تازه‌سازی پخش'}
                           className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
                         >
                           <RefreshCw className="w-4 h-4" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={handleToggleMute}
-                          title={muted ? (isEn ? 'Unmute' : 'باصدا') : isEn ? 'Mute' : 'بی‌صدا'}
-                          className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
-                        >
-                          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                        </button>
+                        {(transport === 'webrtc' || transport === 'mse') && (
+                          <button
+                            type="button"
+                            onClick={handleToggleMute}
+                            title={muted ? (isEn ? 'Unmute' : 'باصدا') : isEn ? 'Mute' : 'بی‌صدا'}
+                            className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center cursor-pointer"
+                          >
+                            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={handleFullscreen}
