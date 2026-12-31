@@ -256,55 +256,11 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   }, [qualityPreset, sendBinaryWithPrefix]);
 
   const startRelayStreaming = useCallback(() => {
+    // Unified single-encoder architecture: the host records one smooth 1s-chunk stream
+    // straight to the server (0x04), which splits WebM clusters and serves buffered live
+    // playback to all viewers with ~4–6s delay — no duplicate encoder or 50ms JPEG loop.
     stopRelayStreaming();
-    const stream = localStreamRef.current;
-    const ws = wsRef.current;
-    const streamId = activeStreamIdRef.current;
-    if (!stream || !ws || ws.readyState !== WebSocket.OPEN || !streamId) return;
-
-    // 1. Fast binary JPEG motion frames (~20 fps, zero base64/JSON overhead, reused canvas)
-    sendRelayMotionFrame();
-    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 50);
-
-    // 2. Low-latency binary WebM MediaRecorder relay (250ms chunks with audio for MSE browsers)
-    if (typeof MediaRecorder === 'undefined') return;
-    const mimeCandidates = [
-      'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=vp8',
-      'video/webm',
-    ];
-    let chosenMime = '';
-    for (const m of mimeCandidates) {
-      if (MediaRecorder.isTypeSupported?.(m)) {
-        chosenMime = m;
-        break;
-      }
-    }
-    if (!chosenMime) return;
-
-    try {
-      ws.send(JSON.stringify({ type: 'broadcaster:media_mime', streamId, mime: chosenMime }));
-      const rec = new MediaRecorder(stream, {
-        mimeType: chosenMime,
-        videoBitsPerSecond: qualityPreset === '360p' ? 420_000 : qualityPreset === '480p' ? 680_000 : 950_000,
-        audioBitsPerSecond: 64_000,
-      });
-      let sentInit = false;
-      rec.ondataavailable = (ev) => {
-        if (!ev.data || ev.data.size === 0 || ev.data.size > 950_000) return;
-        const activeWs = wsRef.current;
-        if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
-        if (!sentInit) {
-          sentInit = true;
-          void sendBinaryWithPrefix(activeWs, WS_BIN_MSE_INIT, ev.data, 800_000);
-        } else {
-          void sendBinaryWithPrefix(activeWs, WS_BIN_MSE_CHUNK, ev.data, 500_000);
-        }
-      };
-      rec.start(250);
-      relayRecorderRef.current = rec;
-    } catch {}
-  }, [qualityPreset, stopRelayStreaming, sendRelayMotionFrame, sendBinaryWithPrefix]);
+  }, [stopRelayStreaming]);
 
   useEffect(() => {
     startRelayStreamingRef.current = startRelayStreaming;
@@ -392,7 +348,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         rec.onstop = () => {
           resolveStopped?.();
         };
-        rec.start(2000);
+        rec.start(1000);
         serverRecorderRef.current = rec;
       } catch {}
     },
@@ -984,40 +940,22 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           return;
         }
         if (msg.type === 'broadcaster:joined') {
-          if (!useRelayOnlyRef.current && Array.isArray(msg.viewerIds)) {
-            for (const vid of msg.viewerIds) {
-              void createOfferForViewer(String(vid));
-            }
-          }
           if (Array.isArray(msg.chatMessages)) {
             setChatMessages(msg.chatMessages);
           }
-          if (msg.relayActive) {
-            relayDemandRef.current = true;
-            startRelayStreaming();
-          }
-          // Always record live broadcast to the server even when 0 viewers are connected
+          // Single unified recording stream: persists to disk for replay AND serves smooth buffered live playback (~4–6s delay)
           if (localStreamRef.current && wsRef.current === ws) {
             startServerRecording(localStreamRef.current, ws, created.stream.id);
           }
           return;
         }
         if (msg.type === 'relay:demand') {
-          const want = Boolean(msg.active);
-          relayDemandRef.current = want;
-          if (want) {
-            if (!relayRecorderRef.current && relayFrameIntervalRef.current === null) {
-              startRelayStreaming();
-            }
-          } else {
-            stopRelayStreaming();
-          }
+          // Server already distributes the unified 0x04 recording stream to all viewers
+          relayDemandRef.current = Boolean(msg.active);
           return;
         }
         if (msg.type === 'viewer:joined' && msg.viewerId) {
-          if (!useRelayOnlyRef.current) {
-            void createOfferForViewer(String(msg.viewerId));
-          }
+          // Viewers watch the smooth server-buffered stream; avoid heavy per-viewer P2P uploads from host device
           return;
         }
         if (msg.type === 'viewer:left' && msg.viewerId) {
@@ -1121,7 +1059,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         setElapsedSeconds(Math.floor((Date.now() - startedMs) / 1000));
       }, 1000);
 
-      frameIntervalRef.current = window.setInterval(sendPreviewSnapshot, 5000);
+      // Refresh static homepage cover thumbnail occasionally (60s) instead of spamming every 5s
+      frameIntervalRef.current = window.setInterval(sendPreviewSnapshot, 60_000);
       onStreamStarted?.(created.stream);
     } catch (err: any) {
       setStage('setup');

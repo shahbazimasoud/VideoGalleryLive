@@ -159,6 +159,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const mseMimeRef = useRef<string | null>(null);
   const mseReadyRef = useRef(false);
   const mseBrokenRef = useRef(false);
+  const mseStartedRef = useRef(false);
+  const mseStartTimerRef = useRef<number | null>(null);
 
   const setActiveTransport = useCallback((next: PlaybackTransport) => {
     transportRef.current = next;
@@ -239,6 +241,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const teardownMse = useCallback(() => {
     const wasReady = mseReadyRef.current;
     mseReadyRef.current = false;
+    mseStartedRef.current = false;
+    if (mseStartTimerRef.current !== null) {
+      window.clearTimeout(mseStartTimerRef.current);
+      mseStartTimerRef.current = null;
+    }
     mseQueueRef.current = [];
     sourceBufferRef.current = null;
     if (wasReady && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -270,6 +277,49 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     mseMimeRef.current = null;
   }, [streamId]);
 
+  const tryStartMsePlayback = useCallback(() => {
+    const vid = mseVideoRef.current;
+    if (!vid || transportRef.current === 'webrtc' || mseBrokenRef.current) return;
+    if (!vid.paused && mseReadyRef.current) return;
+
+    const markMseActive = () => {
+      mseStartedRef.current = true;
+      if (mseStartTimerRef.current !== null) {
+        window.clearTimeout(mseStartTimerRef.current);
+        mseStartTimerRef.current = null;
+      }
+      if (transportRef.current !== 'webrtc') {
+        if (!mseReadyRef.current) {
+          mseReadyRef.current = true;
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            try {
+              wsRef.current.send(JSON.stringify({ type: 'relay:mse_state', streamId, active: true }));
+            } catch {}
+          }
+        }
+        setActiveTransport('mse');
+      }
+    };
+
+    vid
+      .play()
+      .then(() => {
+        setAutoplayBlocked(false);
+        markMseActive();
+      })
+      .catch(() => {
+        vid.muted = true;
+        setMuted(true);
+        vid
+          .play()
+          .then(() => {
+            setAutoplayBlocked(true);
+            markMseActive();
+          })
+          .catch(() => {});
+      });
+  }, [setActiveTransport, streamId]);
+
   const flushMseQueue = useCallback(() => {
     const sb = sourceBufferRef.current;
     const ms = mediaSourceRef.current;
@@ -281,50 +331,43 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       sb.appendBuffer(nextChunk as unknown as BufferSource);
       const vid = mseVideoRef.current;
       if (vid && vid.buffered && vid.buffered.length > 0) {
+        const start = vid.buffered.start(0);
         const end = vid.buffered.end(vid.buffered.length - 1);
-        // Tight live-edge jump keeps latency under ~1.2s
-        if (end - vid.currentTime > 1.6) {
-          try {
-            vid.currentTime = Math.max(0, end - 0.25);
-          } catch {}
-        }
-        if (vid.buffered.length > 0 && end - vid.buffered.start(0) > 15 && !sb.updating) {
-          try {
-            sb.remove(vid.buffered.start(0), end - 8);
-          } catch {}
-        }
-      }
-      if (vid && vid.paused && transportRef.current !== 'webrtc') {
-        const markMseActive = () => {
-          if (transportRef.current !== 'webrtc') {
-            if (!mseReadyRef.current) {
-              mseReadyRef.current = true;
-              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                try {
-                  wsRef.current.send(JSON.stringify({ type: 'relay:mse_state', streamId, active: true }));
-                } catch {}
-              }
+        const bufferedAhead = end - vid.currentTime;
+
+        // Smooth buffered live playback: wait until ~2.2s buffered before starting (max 3.2s fallback)
+        if (!mseStartedRef.current) {
+          if (end - start >= 2.2) {
+            // Start cleanly ~4–5s behind live edge when prefill is already larger
+            if (end - start > 6.5) {
+              try {
+                vid.currentTime = Math.max(start, end - 5.0);
+              } catch {}
             }
-            setActiveTransport('mse');
+            tryStartMsePlayback();
+          } else if (mseStartTimerRef.current === null) {
+            mseStartTimerRef.current = window.setTimeout(() => {
+              mseStartTimerRef.current = null;
+              tryStartMsePlayback();
+            }, 3200);
           }
-        };
-        vid
-          .play()
-          .then(() => {
-            setAutoplayBlocked(false);
-            markMseActive();
-          })
-          .catch(() => {
-            vid.muted = true;
-            setMuted(true);
-            vid
-              .play()
-              .then(() => {
-                setAutoplayBlocked(true);
-                markMseActive();
-              })
-              .catch(() => {});
-          });
+        } else {
+          // Only jump forward if viewer drifted way behind live edge (e.g. backgrounded tab)
+          if (bufferedAhead > 18) {
+            try {
+              vid.currentTime = Math.max(start, end - 5.0);
+            } catch {}
+          }
+          // Gentle ring trim keeps RAM usage flat on multi-hour broadcasts
+          if (end - start > 42 && !sb.updating) {
+            try {
+              sb.remove(start, end - 18);
+            } catch {}
+          }
+          if (vid.paused) {
+            tryStartMsePlayback();
+          }
+        }
       }
     } catch {
       mseBrokenRef.current = true;
@@ -333,7 +376,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         setActiveTransport('frames');
       }
     }
-  }, [setActiveTransport, streamId, teardownMse]);
+  }, [setActiveTransport, teardownMse, tryStartMsePlayback]);
 
   const initMseWithBytes = useCallback(
     (mime: string, initBytes: Uint8Array) => {
@@ -512,16 +555,14 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
   const requestReconnect = useCallback(() => {
     mseBrokenRef.current = false;
+    teardownMse();
     relaySubscribedRef.current = false;
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       closePc();
-      if (!useRelayOnlyRef.current) {
-        ws.send(JSON.stringify({ type: 'webrtc:request_offer', streamId }));
-      }
       subscribeRelay();
     }
-  }, [closePc, streamId, subscribeRelay]);
+  }, [closePc, subscribeRelay, teardownMse]);
 
   useEffect(() => {
     let active = true;
@@ -583,10 +624,12 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             return;
           }
           if (kind === WS_BIN_MSE_CHUNK) {
-            if (transportRef.current !== 'webrtc' && !mseBrokenRef.current && sourceBufferRef.current) {
-              if (mseQueueRef.current.length > 4) mseQueueRef.current.shift();
-              mseQueueRef.current.push(payload.slice());
-              flushMseQueue();
+            if (transportRef.current !== 'webrtc' && !mseBrokenRef.current) {
+              // Never drop live video clusters during normal playback (prevents WebM freezes)
+              if (mseQueueRef.current.length < 80) {
+                mseQueueRef.current.push(payload.slice());
+                flushMseQueue();
+              }
             }
             return;
           }
@@ -623,9 +666,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         }
         if (msg.type === 'broadcaster:ready') {
           setBroadcasterOnline(true);
-          if (!useRelayOnlyRef.current) {
-            ws.send(JSON.stringify({ type: 'webrtc:request_offer', streamId }));
-          }
+          // Connect directly to smooth server-buffered stream
           relaySubscribedRef.current = false;
           subscribeRelay();
           return;
@@ -1217,9 +1258,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                         ) : (
                           <>
                             <Loader2 className="w-8 h-8 animate-spin text-rose-500" />
-                            <div className="text-xs sm:text-sm">
-                              {isEn ? 'Loading live video...' : 'در حال دریافت تصویر زنده...'}
+                            <div className="text-xs sm:text-sm font-semibold">
+                              {isEn
+                                ? 'Buffering live stream for smooth playback...'
+                                : 'در حال بافر کردن پخش زنده برای پخش روان...'}
                             </div>
+                            <p className="text-[11px] text-zinc-300/80 max-w-xs">
+                              {isEn
+                                ? 'Playing with a short buffer delay (~5s) from the server.'
+                                : 'پخش با تاخیر کوتاه (~۵ ثانیه) از سرور برای جلوگیری از کندی و قطعی'}
+                            </p>
                             <button
                               type="button"
                               onClick={requestReconnect}

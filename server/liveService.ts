@@ -119,8 +119,103 @@ export interface ActiveRoomRuntime {
   relayRecentBuffers: Buffer[];
   latestLiveFrame: string | null;
   latestLiveFrameBuffer: Buffer | null;
+  // Unified server-buffered live stream (single 0x04 recording feed -> disk + smooth delayed MSE playback)
+  webmInitSegment: Buffer | null;
+  webmPendingBytes: Buffer;
+  webmLastEmitAt: number;
+  liveClusterRing: Buffer[];
   viewers: Map<string, ViewerSession>;
   seenViewerIds: Set<string>;
+}
+
+const WEBM_CLUSTER_ID = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
+const MAX_LIVE_CLUSTER_RING = 10;
+const WS_PREFIX_MSE_CHUNK = 0x02;
+const WS_PREFIX_MSE_INIT = 0x03;
+
+/**
+ * Splits a live recording stream into a reusable init segment (0x03-prefixed)
+ * and complete, seek-friendly buffered WebM clusters (0x02-prefixed) so late
+ * viewers start smoothly with a ~4–6 second server buffer and zero host re-encoding.
+ */
+export function ingestRecordingChunkForLive(
+  room: ActiveRoomRuntime,
+  chunk: Buffer,
+  mimeHint?: string | null
+): { initPacket: Buffer | null; clusterPackets: Buffer[] } {
+  const clusterPackets: Buffer[] = [];
+  if (!chunk || chunk.length === 0) return { initPacket: null, clusterPackets };
+
+  const mime = (mimeHint || room.relayMime || '').toLowerCase();
+  const now = Date.now();
+
+  // MP4 progressive fallback: treat first chunk as init header, subsequent chunks as segments
+  if (mime.includes('mp4')) {
+    if (!room.webmInitSegment) {
+      const initPacket = Buffer.concat([Buffer.from([WS_PREFIX_MSE_INIT]), chunk]);
+      room.webmInitSegment = initPacket;
+      room.webmLastEmitAt = now;
+      return { initPacket, clusterPackets };
+    }
+    const pkt = Buffer.concat([Buffer.from([WS_PREFIX_MSE_CHUNK]), chunk]);
+    room.liveClusterRing.push(pkt);
+    if (room.liveClusterRing.length > MAX_LIVE_CLUSTER_RING) room.liveClusterRing.shift();
+    room.webmLastEmitAt = now;
+    clusterPackets.push(pkt);
+    return { initPacket: null, clusterPackets };
+  }
+
+  // WebM EBML parsing: extract init header before first Cluster ID, then emit complete Clusters
+  room.webmPendingBytes =
+    room.webmPendingBytes.length > 0 ? Buffer.concat([room.webmPendingBytes, chunk]) : chunk;
+
+  let initPacket: Buffer | null = null;
+  if (!room.webmInitSegment) {
+    const firstClusterIdx = room.webmPendingBytes.indexOf(WEBM_CLUSTER_ID);
+    if (firstClusterIdx <= 0) {
+      // Wait for first Cluster header (guard against unbounded buffer on malformed stream)
+      if (room.webmPendingBytes.length > 1_500_000) {
+        room.webmPendingBytes = Buffer.alloc(0);
+      }
+      return { initPacket: null, clusterPackets };
+    }
+    const initRaw = room.webmPendingBytes.subarray(0, firstClusterIdx);
+    initPacket = Buffer.concat([Buffer.from([WS_PREFIX_MSE_INIT]), initRaw]);
+    room.webmInitSegment = initPacket;
+    room.webmPendingBytes = Buffer.from(room.webmPendingBytes.subarray(firstClusterIdx));
+    room.webmLastEmitAt = now;
+  }
+
+  // Extract every complete WebM Cluster delimited by the next Cluster ID
+  let searchFrom = 4;
+  while (room.webmPendingBytes.length > 4) {
+    const nextIdx = room.webmPendingBytes.indexOf(WEBM_CLUSTER_ID, searchFrom);
+    if (nextIdx === -1) break;
+    const clusterRaw = room.webmPendingBytes.subarray(0, nextIdx);
+    const pkt = Buffer.concat([Buffer.from([WS_PREFIX_MSE_CHUNK]), clusterRaw]);
+    room.liveClusterRing.push(pkt);
+    if (room.liveClusterRing.length > MAX_LIVE_CLUSTER_RING) room.liveClusterRing.shift();
+    clusterPackets.push(pkt);
+    room.webmPendingBytes = Buffer.from(room.webmPendingBytes.subarray(nextIdx));
+    room.webmLastEmitAt = now;
+    searchFrom = 4;
+  }
+
+  // Safety flush for encoders that put an entire broadcast inside a single WebM Cluster
+  if (
+    room.webmInitSegment &&
+    room.webmPendingBytes.length > 260_000 &&
+    now - room.webmLastEmitAt > 2500
+  ) {
+    const pkt = Buffer.concat([Buffer.from([WS_PREFIX_MSE_CHUNK]), room.webmPendingBytes]);
+    room.liveClusterRing.push(pkt);
+    if (room.liveClusterRing.length > MAX_LIVE_CLUSTER_RING) room.liveClusterRing.shift();
+    clusterPackets.push(pkt);
+    room.webmPendingBytes = Buffer.alloc(0);
+    room.webmLastEmitAt = now;
+  }
+
+  return { initPacket, clusterPackets };
 }
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -420,6 +515,10 @@ export function getOrCreateRoom(streamId: string): ActiveRoomRuntime {
       relayRecentBuffers: [],
       latestLiveFrame: null,
       latestLiveFrameBuffer: null,
+      webmInitSegment: null,
+      webmPendingBytes: Buffer.alloc(0),
+      webmLastEmitAt: 0,
+      liveClusterRing: [],
       viewers: new Map(),
       seenViewerIds: new Set(),
     };

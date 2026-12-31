@@ -14,6 +14,7 @@ import {
   getRoom,
   getStreamRecord,
   incrementStreamLike,
+  ingestRecordingChunkForLive,
   listStreams,
   openRecordingStream,
   recordStreamPreviewFrame,
@@ -107,9 +108,16 @@ async function resolveWsAuth(token?: string): Promise<{
   }
 }
 
-export function broadcastLobbyEvent(event: string, streamDto: ReturnType<typeof toPublicLiveDto>): void {
+export function broadcastLobbyEvent(
+  event: string,
+  streamDto: ReturnType<typeof toPublicLiveDto>,
+  options?: { omitPreview?: boolean }
+): void {
   const isInternal = streamDto.visibility === 'internal';
   const hiddenFromHome = streamDto.showOnHome === false;
+  const payloadDto = options?.omitPreview
+    ? { ...streamDto, previewImageDataUrl: undefined }
+    : streamDto;
   for (const client of lobbyClients) {
     if (client.readyState !== WebSocket.OPEN) {
       lobbyClients.delete(client);
@@ -125,7 +133,7 @@ export function broadcastLobbyEvent(event: string, streamDto: ReturnType<typeof 
       safeSend(client, { type: 'live:deleted', streamId: streamDto.id });
       continue;
     }
-    safeSend(client, { type: event, stream: streamDto });
+    safeSend(client, { type: event, stream: payloadDto });
   }
 }
 
@@ -170,7 +178,8 @@ function broadcastRoomStats(streamId: string): void {
     broadcasterOnline: dto.broadcasterOnline,
   };
   broadcastRoomEvent(streamId, statsPayload);
-  broadcastLobbyEvent('live:updated', dto);
+  // Homepage lobby cards only need lightweight counters — avoid re-sending base64 cover images on every stat change
+  broadcastLobbyEvent('live:updated', dto, { omitPreview: true });
 }
 
 export function notifyStreamEnded(streamId: string): void {
@@ -185,6 +194,9 @@ export function notifyStreamEnded(streamId: string): void {
     room.relayInitBuffer = null;
     room.relayRecentBuffers = [];
     room.latestLiveFrameBuffer = null;
+    room.webmInitSegment = null;
+    room.webmPendingBytes = Buffer.alloc(0);
+    room.liveClusterRing = [];
     room.viewers.clear();
   }
 }
@@ -219,6 +231,9 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
       room.relayRecentChunks = [];
       room.relayInitBuffer = null;
       room.relayRecentBuffers = [];
+      room.webmInitSegment = null;
+      room.webmPendingBytes = Buffer.alloc(0);
+      room.liveClusterRing = [];
       finalizeRecording(streamId);
       broadcastRoomEvent(streamId, { type: 'broadcaster:offline', streamId }, ws);
       broadcastRoomStats(streamId);
@@ -338,8 +353,23 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           return;
         }
         if (kind === WS_BIN_RECORD_CHUNK) {
-          // Persist live broadcast video chunk straight to server disk for replay
-          appendRecordingChunk(ws.streamId, buf.subarray(1));
+          // Single-encoder pipeline: write chunk to disk for permanent replay AND feed server-buffered live clusters
+          const rawChunk = buf.subarray(1);
+          appendRecordingChunk(ws.streamId, rawChunk);
+          const { initPacket, clusterPackets } = ingestRecordingChunkForLive(room, rawChunk, room.relayMime);
+          if (initPacket && room.relayMime) {
+            for (const viewer of room.viewers.values()) {
+              if (!viewer.relaySubscribed) continue;
+              safeSend(viewer.ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
+              safeSendBinary(viewer.ws, initPacket, 1_500_000);
+            }
+          }
+          for (const clusterPkt of clusterPackets) {
+            for (const viewer of room.viewers.values()) {
+              if (!viewer.relaySubscribed) continue;
+              safeSendBinary(viewer.ws, clusterPkt, 2_500_000);
+            }
+          }
           return;
         }
         return;
@@ -446,6 +476,12 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || room.broadcasterWs !== ws) return;
         const mime = sanitizePlainText(msg?.mime, 80);
         const ext = msg?.ext === 'mp4' ? 'mp4' : 'webm';
+        if (/^video\/(webm|mp4)/i.test(mime)) {
+          room.relayMime = mime;
+        }
+        room.webmInitSegment = null;
+        room.webmPendingBytes = Buffer.alloc(0);
+        room.liveClusterRing = [];
         openRecordingStream(ws.streamId, mime, ext);
         return;
       }
@@ -657,16 +693,15 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || !viewer) return;
         viewer.relaySubscribed = true;
         viewer.mseActive = false;
-        // Push latest live binary frame (or legacy dataUrl) immediately for instant video display
-        if (room.latestLiveFrameBuffer) {
-          safeSendBinary(ws, room.latestLiveFrameBuffer, 400_000);
-        } else {
-          const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
-          if (frame) {
-            safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now() });
+        // Primary smooth path: send server-buffered WebM init header + last ~6 complete clusters (~4–6s smooth buffer)
+        if (room.relayMime && room.webmInitSegment) {
+          safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
+          safeSendBinary(ws, room.webmInitSegment, 1_500_000);
+          const prefill = room.liveClusterRing.slice(-6);
+          for (const clusterPkt of prefill) {
+            safeSendBinary(ws, clusterPkt, 2_500_000);
           }
-        }
-        if (room.relayMime && room.relayInitBuffer) {
+        } else if (room.relayMime && room.relayInitBuffer) {
           safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
           safeSendBinary(ws, room.relayInitBuffer, 700_000);
           for (const chunk of room.relayRecentBuffers) {
@@ -686,6 +721,13 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
               mime: room.relayMime,
               data: chunk,
             });
+          }
+        } else if (room.latestLiveFrameBuffer) {
+          safeSendBinary(ws, room.latestLiveFrameBuffer, 400_000);
+        } else {
+          const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
+          if (frame) {
+            safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now() });
           }
         }
         notifyRelayDemand(room);
@@ -874,7 +916,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
             streamId: ws.streamId,
             likesCount,
           });
-          broadcastLobbyEvent('live:updated', toPublicLiveDto(record));
+          broadcastLobbyEvent('live:updated', toPublicLiveDto(record), { omitPreview: true });
         }
       }
     });

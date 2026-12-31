@@ -368,8 +368,17 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
             msg.stream?.id
           ) {
             setLiveStreams((prev) => {
-              const filtered = prev.filter((s) => s.id !== msg.stream.id);
-              const next = [msg.stream as LiveStreamDto, ...filtered];
+              const existing = prev.find((s) => s.id === msg.stream.id);
+              const incoming = msg.stream as LiveStreamDto;
+              const merged: LiveStreamDto = {
+                ...incoming,
+                previewImageDataUrl:
+                  incoming.previewImageDataUrl !== undefined
+                    ? incoming.previewImageDataUrl
+                    : existing?.previewImageDataUrl ?? null,
+              };
+              const filtered = prev.filter((s) => s.id !== merged.id);
+              const next = [merged, ...filtered];
               next.sort((a, b) => {
                 if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
                 if (a.status === 'live' && b.viewerCount !== a.viewerCount) return b.viewerCount - a.viewerCount;

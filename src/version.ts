@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.5';
+export const APP_VERSION = '1.34.6';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.6',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'پخش زنده روان با بافر سرور (~۵ ثانیه تأخیر)، حذف کدگذاری اضافه و سبک‌سازی صفحه اصلی',
+    title_en: 'Smooth Server-Buffered Live Streaming (~5s Delay), Single-Encoder Host Pipeline & Lightweight Static Homepage Cards',
+    changes: [
+      'یکپارچه‌سازی پخش زنده و ضبط روی سرور در یک جریان واحد (تک انکودر MediaRecorder با چانک‌های ۱ ثانیه‌ای به‌جای ۳ انکودر همزمان و فریم‌های ۵۰ میلی‌ثانیه‌ای) برای کاهش شدید فشار روی گوشی/لپ‌تاپ مجری و پهنای باند',
+      'تجزیه هوشمند کلاسترهای WebM در سرور و ارسال بافر اولیه (~۴ تا ۶ ثانیه) به بیننده تا ویدیو و صدا بدون لگ، پرش فریم و حذف چانک به‌صورت کاملاً روان پخش شوند',
+      'حذف پرش تهاجمی ۱.۶ ثانیه‌ای در پخش‌کننده و جایگزینی با محافظ انحراف ۱۸ ثانیه‌ای و پیام «در حال بافر کردن پخش زنده برای پخش روان...» هنگام اتصال',
+      'سبک‌سازی کامل لیست پخش‌های زنده در صفحه اصلی: عدم پخش زنده در کارت‌ها (فقط کاور ثابت تا زمان کلیک کاربر) و حذف ارسال مجدد تصویر کاور base64 در به‌روزرسانی‌های آماری و لایک و افزایش فاصله به‌روزرسانی کاور به ۶۰ ثانیه',
+    ],
+    changes_en: [
+      'Unified live broadcasting and server recording into a single 1s-chunk MediaRecorder encoder on the host (eliminating duplicate relay recorders, 50ms JPEG canvas loops, and per-viewer P2P uploads)',
+      'Added server-side WebM EBML header + complete Cluster ring parsing so joining viewers start smoothly from a pre-filled ~4–6s buffer with zero chunk dropping',
+      'Replaced aggressive 1.6s live-edge seeking in the viewer with a smooth ~2.2s pre-buffer gate, 18s drift guard, and clearer buffering status copy',
+      'Kept homepage live cards strictly as lightweight static thumbnails (video loads only when clicked), reduced cover snapshot refresh to 60s, and omitted base64 previews from high-frequency lobby stat/like updates',
+    ],
+  },
   {
     version: '1.34.5',
     releaseDate: '2026-12-31',
