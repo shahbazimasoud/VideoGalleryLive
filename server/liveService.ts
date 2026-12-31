@@ -104,6 +104,7 @@ export interface ViewerSession {
   lastReactionAt: number;
   relaySubscribed?: boolean;
   mseActive?: boolean;
+  needsFallback?: boolean;
 }
 
 export interface ActiveRoomRuntime {
@@ -133,15 +134,17 @@ export interface ActiveRoomRuntime {
 }
 
 const WEBM_CLUSTER_ID = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
-const MAX_LIVE_GOP_BYTES = 4 * 1024 * 1024;
+const MP4_MOOF_BOX_ID = Buffer.from([0x6d, 0x6f, 0x6f, 0x66]); // 'moof'
+const MAX_LIVE_GOP_BYTES = 8 * 1024 * 1024;
+const MAX_PENDING_INIT_BYTES = 2_500_000;
 const WS_PREFIX_MSE_CHUNK = 0x02;
 const WS_PREFIX_MSE_INIT = 0x03;
 
 /**
  * Extracts the reusable init segment (0x03-prefixed) once, forwards live bytes
  * immediately (0x02-prefixed) without artificial buffering delay, and tracks
- * the latest GOP (bytes since the last WebM Cluster / keyframe) so late
- * joiners and resyncing viewers begin cleanly on a cluster boundary.
+ * the latest GOP (bytes since the last WebM Cluster / MP4 moof boundary) so late
+ * joiners and resyncing viewers begin cleanly on a decodable boundary.
  */
 export function ingestRecordingChunkForLive(
   room: ActiveRoomRuntime,
@@ -157,33 +160,72 @@ export function ingestRecordingChunkForLive(
 
   if (!room.webmInitSegment) {
     if (isMp4) {
-      room.webmInitSegment = Buffer.concat([Buffer.from([WS_PREFIX_MSE_INIT]), chunk]);
-      return { initPacket: room.webmInitSegment, livePacket: null };
+      // Wait for first moof if combined with ftyp+moov; keep 4-byte box size attached to moof
+      const moofIdx = chunk.indexOf(MP4_MOOF_BOX_ID);
+      if (moofIdx >= 4) {
+        const boxStart = moofIdx - 4;
+        if (boxStart > 0) {
+          initPacket = Buffer.concat([
+            Buffer.from([WS_PREFIX_MSE_INIT]),
+            chunk.subarray(0, boxStart),
+          ]);
+          room.webmInitSegment = initPacket;
+          data = Buffer.from(chunk.subarray(boxStart));
+        } else {
+          room.webmInitSegment = Buffer.concat([Buffer.from([WS_PREFIX_MSE_INIT]), chunk]);
+          room.webmLastEmitAt = Date.now();
+          return { initPacket: room.webmInitSegment, livePacket: null };
+        }
+      } else {
+        room.webmInitSegment = Buffer.concat([Buffer.from([WS_PREFIX_MSE_INIT]), chunk]);
+        room.webmLastEmitAt = Date.now();
+        return { initPacket: room.webmInitSegment, livePacket: null };
+      }
+    } else {
+      room.webmPendingBytes =
+        room.webmPendingBytes.length > 0 ? Buffer.concat([room.webmPendingBytes, chunk]) : chunk;
+      const first = room.webmPendingBytes.indexOf(WEBM_CLUSTER_ID);
+      if (first <= 0) {
+        if (room.webmPendingBytes.length > MAX_PENDING_INIT_BYTES) {
+          room.webmPendingBytes = Buffer.alloc(0);
+        }
+        return none;
+      }
+      initPacket = Buffer.concat([
+        Buffer.from([WS_PREFIX_MSE_INIT]),
+        room.webmPendingBytes.subarray(0, first),
+      ]);
+      room.webmInitSegment = initPacket;
+      data = Buffer.from(room.webmPendingBytes.subarray(first));
+      room.webmPendingBytes = Buffer.alloc(0);
     }
-    room.webmPendingBytes =
-      room.webmPendingBytes.length > 0 ? Buffer.concat([room.webmPendingBytes, chunk]) : chunk;
-    const first = room.webmPendingBytes.indexOf(WEBM_CLUSTER_ID);
-    if (first <= 0) {
-      if (room.webmPendingBytes.length > 1_500_000) room.webmPendingBytes = Buffer.alloc(0);
-      return none;
-    }
-    initPacket = Buffer.concat([
-      Buffer.from([WS_PREFIX_MSE_INIT]),
-      room.webmPendingBytes.subarray(0, first),
-    ]);
-    room.webmInitSegment = initPacket;
-    data = Buffer.from(room.webmPendingBytes.subarray(first));
-    room.webmPendingBytes = Buffer.alloc(0);
   }
 
-  // Track the current GOP so late joiners and resyncs start on a clean Cluster/keyframe boundary
+  // Track the current GOP so late joiners and resyncs start on a clean Cluster/moof boundary
   if (isMp4) {
-    room.liveGop.push(data);
-    room.liveGopBytes += data.length;
-    while (room.liveGop.length > 4 && room.liveGopBytes > MAX_LIVE_GOP_BYTES) {
-      const removed = room.liveGop.shift()!;
-      room.liveGopBytes -= removed.length;
+    // Prefix previous 3 bytes so a 4-byte 'moof' marker split across chunks is still detected
+    const combined = room.liveTail.length > 0 ? Buffer.concat([room.liveTail, data]) : data;
+    // MP4 box header is [4-byte size]['moof'], so box starts 4 bytes before 'moof' when available
+    const moofIdx = combined.lastIndexOf(MP4_MOOF_BOX_ID);
+    if (moofIdx >= 4) {
+      const gopStart = Buffer.from(combined.subarray(moofIdx - 4));
+      room.liveGop = [gopStart];
+      room.liveGopBytes = gopStart.length;
+    } else {
+      room.liveGop.push(data);
+      room.liveGopBytes += data.length;
+      if (room.liveGopBytes > MAX_LIVE_GOP_BYTES) {
+        // Keep newest chunk boundary rather than leaving late joiners permanently empty
+        while (room.liveGop.length > 1 && room.liveGopBytes > MAX_LIVE_GOP_BYTES) {
+          const removed = room.liveGop.shift()!;
+          room.liveGopBytes -= removed.length;
+        }
+      }
     }
+    room.liveTail =
+      combined.length >= 7
+        ? Buffer.from(combined.subarray(combined.length - 7))
+        : Buffer.from(combined);
   } else {
     // Prefix previous 3 bytes so a 4-byte WebM Cluster ID split across chunk boundaries is detected
     const combined = room.liveTail.length > 0 ? Buffer.concat([room.liveTail, data]) : data;
@@ -196,6 +238,7 @@ export function ingestRecordingChunkForLive(
       room.liveGop.push(data);
       room.liveGopBytes += data.length;
       if (room.liveGopBytes > MAX_LIVE_GOP_BYTES) {
+        // Safety cap against unbounded RAM if a broken encoder stops emitting Cluster IDs
         room.liveGop = [];
         room.liveGopBytes = 0;
       }

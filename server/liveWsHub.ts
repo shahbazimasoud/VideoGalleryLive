@@ -75,15 +75,27 @@ function resetRoomLiveBuffers(room: ActiveRoomRuntime): void {
 function syncViewer(room: ActiveRoomRuntime, viewer: ViewerSession, streamId: string): boolean {
   if (!viewer.relaySubscribed || viewer.ws.readyState !== WebSocket.OPEN) return false;
   if (!room.relayMime || !room.webmInitSegment || room.liveGop.length === 0) return false;
+  // Never start a partial init+GOP transfer on an already congested socket
+  if (viewer.ws.bufferedAmount > 3_500_000) return false;
   const st = getSyncState(viewer);
   if (st.needsReset) {
     safeSend(viewer.ws, { type: 'live:resync', streamId });
     st.needsReset = false;
   }
   safeSend(viewer.ws, { type: 'live:media_mime', streamId, mime: room.relayMime });
-  safeSendBinary(viewer.ws, room.webmInitSegment, 1_500_000);
+  const initOk = safeSendBinary(viewer.ws, room.webmInitSegment, 4_500_000);
+  if (!initOk) {
+    st.synced = false;
+    st.needsReset = true;
+    return false;
+  }
   const gopPacket = Buffer.concat([Buffer.from([WS_BIN_MSE_CHUNK]), ...room.liveGop]);
-  safeSendBinary(viewer.ws, gopPacket, 4_000_000);
+  const gopOk = safeSendBinary(viewer.ws, gopPacket, 9_000_000);
+  if (!gopOk) {
+    st.synced = false;
+    st.needsReset = true;
+    return false;
+  }
   st.synced = true;
   return true;
 }
@@ -101,12 +113,15 @@ function safeSend(ws: WebSocket | null | undefined, payload: Record<string, unkn
   } catch {}
 }
 
-function safeSendBinary(ws: WebSocket | null | undefined, buf: Buffer, maxBuffered = 300_000): void {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  if (ws.bufferedAmount > maxBuffered) return; // drop stale frame instead of building viewer latency
+function safeSendBinary(ws: WebSocket | null | undefined, buf: Buffer, maxBuffered = 300_000): boolean {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+  if (ws.bufferedAmount > maxBuffered) return false; // drop stale frame instead of building viewer latency
   try {
     ws.send(buf, { binary: true });
-  } catch {}
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function resolveWsAuth(token?: string): Promise<{
@@ -248,14 +263,25 @@ function countRelaySubscribers(room: ActiveRoomRuntime): number {
   return count;
 }
 
+function countFallbackSubscribers(room: ActiveRoomRuntime): number {
+  let count = 0;
+  for (const v of room.viewers.values()) {
+    if (v.relaySubscribed && v.needsFallback && v.ws.readyState === WebSocket.OPEN) count++;
+  }
+  return count;
+}
+
 function notifyRelayDemand(room: ActiveRoomRuntime): void {
   if (!room.broadcasterWs || room.broadcasterWs.readyState !== WebSocket.OPEN) return;
   const subCount = countRelaySubscribers(room);
+  const fallbackCount = countFallbackSubscribers(room);
   safeSend(room.broadcasterWs, {
     type: 'relay:demand',
     streamId: room.streamId,
     active: subCount > 0,
     subscribers: subCount,
+    needsFallback: fallbackCount > 0,
+    fallbackSubscribers: fallbackCount,
   });
 }
 
@@ -298,7 +324,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
   if (wss) return wss;
   wss = new WebSocketServer({
     noServer: true,
-    maxPayload: 2 * 1024 * 1024,
+    maxPayload: 6 * 1024 * 1024,
     perMessageDeflate: false, // disable zlib CPU overhead on already-compressed JPEG/WebM live frames
   });
 
@@ -355,7 +381,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           : Array.isArray(rawData)
           ? Buffer.concat(rawData)
           : Buffer.from(rawData as ArrayBuffer);
-        if (buf.length < 4 || buf.length > 1_200_000) return;
+        if (buf.length < 4 || buf.length > 5_000_000) return;
 
         const kind = buf[0];
         if (kind === WS_BIN_FRAME_JPEG) {
@@ -366,7 +392,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           room.broadcasterLastStreamFrameAt = now;
           room.latestLiveFrameBuffer = buf;
           for (const viewer of room.viewers.values()) {
-            if (!viewer.relaySubscribed || viewer.mseActive) continue;
+            if (!viewer.relaySubscribed || (viewer.mseActive && !viewer.needsFallback)) continue;
             safeSendBinary(viewer.ws, buf, 220_000);
           }
           return;
@@ -376,7 +402,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           room.relayRecentBuffers = [];
           for (const viewer of room.viewers.values()) {
             if (!viewer.relaySubscribed) continue;
-            safeSendBinary(viewer.ws, buf, 600_000);
+            safeSendBinary(viewer.ws, buf, 900_000);
           }
           return;
         }
@@ -385,7 +411,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           if (room.relayRecentBuffers.length > 2) room.relayRecentBuffers.shift();
           for (const viewer of room.viewers.values()) {
             if (!viewer.relaySubscribed) continue;
-            safeSendBinary(viewer.ws, buf, 450_000);
+            safeSendBinary(viewer.ws, buf, 600_000);
           }
           return;
         }
@@ -397,20 +423,25 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           if (!livePacket) return;
           for (const viewer of room.viewers.values()) {
             if (!viewer.relaySubscribed || viewer.ws.readyState !== WebSocket.OPEN) continue;
+            if (viewer.needsFallback) continue;
             const st = getSyncState(viewer);
             if (!st.synced) {
               // Wait until a previously overloaded viewer's socket buffer drains before sending a full GOP resync
-              if (st.needsReset && viewer.ws.bufferedAmount > 1_000_000) continue;
+              if (st.needsReset && viewer.ws.bufferedAmount > 1_500_000) continue;
               syncViewer(room, viewer, ws.streamId);
               continue;
             }
-            if (viewer.ws.bufferedAmount > 2_500_000) {
+            if (viewer.ws.bufferedAmount > 4_000_000) {
               // Reset slow viewer to the next clean GOP instead of dropping mid-stream WebM bytes
               st.synced = false;
               st.needsReset = true;
               continue;
             }
-            safeSendBinary(viewer.ws, livePacket, 4_000_000);
+            const sent = safeSendBinary(viewer.ws, livePacket, 6_000_000);
+            if (!sent) {
+              st.synced = false;
+              st.needsReset = true;
+            }
           }
           return;
         }
@@ -486,6 +517,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           // Broadcaster studio is authenticated host: receives comments including IP
           chatMessages: record.chatMessages.slice(-100),
           relayActive: countRelaySubscribers(room) > 0,
+          needsFallback: countFallbackSubscribers(room) > 0,
         });
 
         broadcastRoomEvent(streamId, { type: 'broadcaster:ready', streamId }, ws);
@@ -682,6 +714,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           lastLikeAt: 0,
           lastReactionAt: 0,
           mseActive: false,
+          needsFallback: false,
         });
 
         if (!room.seenViewerIds.has(viewerId)) {
@@ -719,8 +752,47 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
         const room = getRoom(ws.streamId);
         const viewer = room?.viewers.get(ws.viewerId);
-        if (!viewer) return;
+        if (!room || !viewer) return;
         viewer.mseActive = Boolean(msg?.active);
+        if (viewer.mseActive && viewer.needsFallback) {
+          viewer.needsFallback = false;
+          notifyRelayDemand(room);
+        }
+        return;
+      }
+
+      // ---- Viewer JPEG fallback demand toggle (only active when MSE is unsupported/broken/stalled) ----
+      if (type === 'relay:fallback_state') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const viewer = room?.viewers.get(ws.viewerId);
+        if (!room || !viewer) return;
+        const next = Boolean(msg?.active);
+        if (viewer.needsFallback === next) return;
+        viewer.needsFallback = next;
+        if (next) {
+          viewer.mseActive = false;
+          if (room.latestLiveFrameBuffer) {
+            safeSendBinary(viewer.ws, room.latestLiveFrameBuffer, 400_000);
+          } else if (room.latestLiveFrame) {
+            safeSend(viewer.ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: room.latestLiveFrame, ts: Date.now() });
+          }
+        }
+        notifyRelayDemand(room);
+        return;
+      }
+
+      // ---- Viewer on-demand clean GOP resync ----
+      if (type === 'relay:resync') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const viewer = room?.viewers.get(ws.viewerId);
+        if (!room || !viewer || !viewer.relaySubscribed) return;
+        viewer.mseActive = false;
+        const st = getSyncState(viewer);
+        st.synced = false;
+        st.needsReset = true;
+        syncViewer(room, viewer, ws.streamId);
         return;
       }
 
@@ -738,6 +810,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || !viewer) return;
         viewer.relaySubscribed = true;
         viewer.mseActive = false;
+        viewer.needsFallback = false;
         const st = getSyncState(viewer);
         st.synced = false;
         st.needsReset = false;
@@ -748,9 +821,9 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         }
         if (room.relayMime && room.relayInitBuffer) {
           safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
-          safeSendBinary(ws, room.relayInitBuffer, 700_000);
+          safeSendBinary(ws, room.relayInitBuffer, 900_000);
           for (const chunk of room.relayRecentBuffers) {
-            safeSendBinary(ws, chunk, 700_000);
+            safeSendBinary(ws, chunk, 900_000);
           }
         } else if (room.relayMime && room.relayInitChunk) {
           safeSend(ws, {
@@ -786,6 +859,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || !viewer) return;
         viewer.relaySubscribed = false;
         viewer.mseActive = false;
+        viewer.needsFallback = false;
         const st = getSyncState(viewer);
         st.synced = false;
         st.needsReset = false;

@@ -10,9 +10,30 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.9';
+export const APP_VERSION = '1.34.10';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.34.10',
+    releaseDate: '2026-12-31',
+    type: 'patch',
+    title: 'رفع مشکل گیرکردن روی «در حال اتصال» و کندی شدید پخش زنده با ریکاوری خودکار و فالبک هوشمند',
+    title_en: 'Fix Live Stream Stuck Connecting & Severe Lag with Resilient Recording, MSE Startup Fix, and On-Demand Fallback',
+    changes: [
+      'رفع خطای خاموش ساخت MediaRecorder در مرورگرهایی که گزینه videoKeyFrameIntervalDuration را رد می‌کنند یا میکروفون ندارند؛ انتخاب خودکار کدک و بازراه‌اندازی ضبط هنگام تعویض دوربین در حین پخش',
+      'افزایش سقف بافر و اندازه بسته وب‌سوکت سرور تا ۵ مگابایت (maxPayload 6MB) تا بسته‌های کلیدی ویدیو دیگر بی‌صدا حذف نشوند و تصویر فریز نگردد',
+      'رفع باگ شروع پخش و همگام‌سازی زنده در پخش‌کننده MSE (اجرای کنترل بافر و پخش پس از updateend) تا پخش با کمترین تاخیر (~۰.۴ ثانیه بافر اولیه) و بدون پرش آغاز شود',
+      'بهبود تشخیص مرز GOP برای WebM و MP4 (moof) و تضمین ارسال کامل init+GOP در همگام‌سازی بیننده‌های جدید یا کند',
+      'افزودن واچ‌داگ تشخیص توقف و فالبک خودکار تصویر (JPEG سبک فقط در صورت نیاز بیننده مثل سافاری iOS یا خطای کدک) تا هیچ کاربری روی صفحه لودینگ گیر نکند',
+    ],
+    changes_en: [
+      'Fixed silent MediaRecorder constructor failures when browsers reject videoKeyFrameIntervalDuration or streams lack an audio track, and restarted recording cleanly when switching cameras mid-broadcast',
+      'Raised WebSocket maxPayload (6MB) and binary chunk cap (5MB) and tracked send success so keyframes are never silently dropped and syncViewer guarantees atomic init+GOP delivery',
+      'Fixed MSE flushMseQueue startup/catch-up timing so playback starts cleanly on updateend with ~0.4s initial buffer and gentle 1.12x live-edge catch-up instead of stalling',
+      'Added MP4 moof boundary GOP splitting and buffered init packets arriving before live:media_mime',
+      'Added a stall/error watchdog with automatic relay:resync and on-demand lightweight JPEG fallback (active only when a viewer needs it, e.g., iOS Safari or decode failure)',
+    ],
+  },
   {
     version: '1.34.9',
     releaseDate: '2026-12-31',

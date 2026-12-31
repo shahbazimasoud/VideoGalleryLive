@@ -151,11 +151,13 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const serverRecorderRef = useRef<MediaRecorder | null>(null);
   const serverRecordStoppedPromiseRef = useRef<Promise<void> | null>(null);
   const relayDemandRef = useRef(false);
+  const fallbackNeededRef = useRef(false);
   const relayRecorderRef = useRef<MediaRecorder | null>(null);
   const relayFrameIntervalRef = useRef<number | null>(null);
   const captureCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameEncodingRef = useRef(false);
   const startRelayStreamingRef = useRef<() => void>(() => {});
+  const startServerRecordingRef = useRef<(stream: MediaStream, ws: WebSocket, streamId: string) => void>(() => {});
   const frameIntervalRef = useRef<number | null>(null);
   const timerIntervalRef = useRef<number | null>(null);
   const chatListRef = useRef<HTMLDivElement | null>(null);
@@ -223,9 +225,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     if (ws.bufferedAmount > 180_000) return; // keep latency ultra-low on slower uplinks
     try {
       const congested = ws.bufferedAmount > 65_000;
-      const targetW = congested ? 480 : qualityPreset === '360p' ? 540 : 640;
-      const targetH = Math.max(200, Math.round((video.videoHeight / video.videoWidth) * targetW));
-      const jpegQuality = congested ? 0.48 : 0.62;
+      const targetW = congested ? 420 : qualityPreset === '360p' ? 480 : 540;
+      const targetH = Math.max(180, Math.round((video.videoHeight / video.videoWidth) * targetW));
+      const jpegQuality = congested ? 0.44 : 0.56;
       let canvas = captureCanvasRef.current;
       if (!canvas) {
         canvas = document.createElement('canvas');
@@ -256,11 +258,17 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   }, [qualityPreset, sendBinaryWithPrefix]);
 
   const startRelayStreaming = useCallback(() => {
-    // Unified single-encoder architecture: the host records one smooth 1s-chunk stream
-    // straight to the server (0x04), which splits WebM clusters and serves buffered live
-    // playback to all viewers with ~4–6s delay — no duplicate encoder or 50ms JPEG loop.
-    stopRelayStreaming();
-  }, [stopRelayStreaming]);
+    // Only send lightweight JPEG fallback frames (~7 fps) when the server reports
+    // at least one viewer whose browser cannot play MSE (e.g. iOS Safari or stalled decode).
+    // Healthy MSE viewers receive the single 0x04 recording stream with zero extra overhead.
+    if (!fallbackNeededRef.current) {
+      stopRelayStreaming();
+      return;
+    }
+    if (relayFrameIntervalRef.current !== null) return;
+    sendRelayMotionFrame();
+    relayFrameIntervalRef.current = window.setInterval(sendRelayMotionFrame, 140);
+  }, [sendRelayMotionFrame, stopRelayStreaming]);
 
   useEffect(() => {
     startRelayStreamingRef.current = startRelayStreaming;
@@ -303,21 +311,70 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const startServerRecording = useCallback(
     (stream: MediaStream, ws: WebSocket, streamId: string) => {
       if (serverRecorderRef.current && serverRecorderRef.current.state !== 'inactive') return;
-      if (typeof MediaRecorder === 'undefined') return;
-      const mimeCandidates = [
-        { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
-        { mime: 'video/webm;codecs=vp8', ext: 'webm' },
-        { mime: 'video/webm', ext: 'webm' },
-        { mime: 'video/mp4', ext: 'mp4' },
-      ];
+      if (typeof MediaRecorder === 'undefined') {
+        fallbackNeededRef.current = true;
+        startRelayStreamingRef.current();
+        return;
+      }
+
+      const hasAudio = stream.getAudioTracks().some((t) => t.readyState === 'live');
+      const mimeCandidates = hasAudio
+        ? [
+            { mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+            { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+            { mime: 'video/webm', ext: 'webm' },
+            { mime: 'video/mp4', ext: 'mp4' },
+          ]
+        : [
+            { mime: 'video/webm;codecs=vp8', ext: 'webm' },
+            { mime: 'video/webm', ext: 'webm' },
+            { mime: 'video/mp4', ext: 'mp4' },
+          ];
       let chosen: { mime: string; ext: string } | null = null;
       for (const c of mimeCandidates) {
-        if (MediaRecorder.isTypeSupported?.(c.mime)) {
-          chosen = c;
-          break;
-        }
+        try {
+          if (MediaRecorder.isTypeSupported?.(c.mime)) {
+            chosen = c;
+            break;
+          }
+        } catch {}
       }
-      if (!chosen) return;
+
+      const videoBps = qualityPreset === '360p' ? 380_000 : qualityPreset === '480p' ? 620_000 : 900_000;
+      const baseOpts: MediaRecorderOptions = {
+        videoBitsPerSecond: videoBps,
+        ...(hasAudio ? { audioBitsPerSecond: 64_000 } : {}),
+        ...(chosen ? { mimeType: chosen.mime } : {}),
+      };
+
+      // Cascade constructor options so non-standard videoKeyFrameIntervalDuration
+      // or strict mime checks can never silently leave viewers with zero video chunks.
+      let rec: MediaRecorder | null = null;
+      const attempts: Array<() => MediaRecorder> = [
+        () =>
+          new MediaRecorder(stream, {
+            ...baseOpts,
+            videoKeyFrameIntervalDuration: 2000,
+          } as MediaRecorderOptions),
+        () => new MediaRecorder(stream, baseOpts),
+        ...(chosen ? [() => new MediaRecorder(stream, { mimeType: chosen!.mime })] : []),
+        () => new MediaRecorder(stream),
+      ];
+      for (const makeRec of attempts) {
+        try {
+          rec = makeRec();
+          break;
+        } catch {}
+      }
+      if (!rec) {
+        console.warn('[GoLive] MediaRecorder could not be created; falling back to JPEG relay.');
+        fallbackNeededRef.current = true;
+        startRelayStreamingRef.current();
+        return;
+      }
+
+      const effectiveMime = rec.mimeType || chosen?.mime || 'video/webm';
+      const effectiveExt = effectiveMime.toLowerCase().includes('mp4') ? 'mp4' : 'webm';
 
       try {
         if (ws.readyState === WebSocket.OPEN) {
@@ -325,17 +382,11 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
             JSON.stringify({
               type: 'broadcaster:recording_meta',
               streamId,
-              mime: chosen.mime,
-              ext: chosen.ext,
+              mime: effectiveMime,
+              ext: effectiveExt,
             })
           );
         }
-        const rec = new MediaRecorder(stream, {
-          mimeType: chosen.mime,
-          videoBitsPerSecond: qualityPreset === '360p' ? 420_000 : qualityPreset === '480p' ? 750_000 : 1_100_000,
-          audioBitsPerSecond: 64_000,
-          videoKeyFrameIntervalDuration: 2000,
-        } as MediaRecorderOptions);
         let resolveStopped: (() => void) | null = null;
         serverRecordStoppedPromiseRef.current = new Promise<void>((resolve) => {
           resolveStopped = resolve;
@@ -344,21 +395,37 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           if (!ev.data || ev.data.size === 0) return;
           const activeWs = wsRef.current;
           if (!activeWs || activeWs.readyState !== WebSocket.OPEN) return;
-          // Synchronous Blob send preserves strict WebM chunk ordering without dropping bytes
-          activeWs.send(new Blob([new Uint8Array([WS_BIN_RECORD_CHUNK]), ev.data]));
+          try {
+            // Synchronous Blob send preserves strict WebM/MP4 chunk ordering without dropping bytes
+            activeWs.send(new Blob([new Uint8Array([WS_BIN_RECORD_CHUNK]), ev.data]));
+          } catch {}
+        };
+        rec.onerror = () => {
+          console.warn('[GoLive] MediaRecorder error; enabling JPEG fallback for viewers.');
+          fallbackNeededRef.current = true;
+          startRelayStreamingRef.current();
         };
         rec.onstop = () => {
           resolveStopped?.();
         };
-        rec.start(500);
+        rec.start(400);
         serverRecorderRef.current = rec;
-      } catch {}
+      } catch (err) {
+        console.warn('[GoLive] MediaRecorder start failed:', err);
+        fallbackNeededRef.current = true;
+        startRelayStreamingRef.current();
+      }
     },
     [qualityPreset]
   );
 
+  useEffect(() => {
+    startServerRecordingRef.current = startServerRecording;
+  }, [startServerRecording]);
+
   const clearTimersAndWs = useCallback(() => {
     relayDemandRef.current = false;
+    fallbackNeededRef.current = false;
     stopRelayStreaming();
     const sRec = serverRecorderRef.current;
     serverRecorderRef.current = null;
@@ -505,11 +572,20 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         }
         setPreviewReady(true);
 
-        // Hot-swap tracks on active peer connections so viewers aren't dropped
+        // Hot-swap tracks on active peer connections & restart server recorder so viewers never freeze on stopped tracks
         if (activeStreamIdRef.current) {
           if (newVideoTrack) await replaceOutgoingVideoTrack(newVideoTrack);
           if (newAudioTrack) await replaceOutgoingAudioTrack(newAudioTrack);
-          if (relayDemandRef.current) {
+          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+            const activeId = activeStreamIdRef.current;
+            const activeWs = wsRef.current;
+            void stopServerRecording().then(() => {
+              if (activeStreamIdRef.current === activeId && wsRef.current === activeWs && activeWs.readyState === WebSocket.OPEN) {
+                startServerRecordingRef.current(stream, activeWs, activeId);
+              }
+            });
+          }
+          if (fallbackNeededRef.current) {
             window.setTimeout(() => startRelayStreamingRef.current(), 120);
           }
         }
@@ -950,15 +1026,19 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
           if (Array.isArray(msg.chatMessages)) {
             setChatMessages(msg.chatMessages);
           }
-          // Single unified recording stream: persists to disk for replay AND serves smooth buffered live playback (~4–6s delay)
+          fallbackNeededRef.current = Boolean(msg.needsFallback);
+          startRelayStreamingRef.current();
+          // Single unified recording stream: persists to disk for replay AND serves smooth low-latency live playback
           if (localStreamRef.current && wsRef.current === ws) {
-            startServerRecording(localStreamRef.current, ws, created.stream.id);
+            startServerRecordingRef.current(localStreamRef.current, ws, created.stream.id);
           }
           return;
         }
         if (msg.type === 'relay:demand') {
-          // Server already distributes the unified 0x04 recording stream to all viewers
+          // Only spin up lightweight JPEG fallback loop when at least one viewer requests it
           relayDemandRef.current = Boolean(msg.active);
+          fallbackNeededRef.current = Boolean(msg.needsFallback);
+          startRelayStreamingRef.current();
           return;
         }
         if (msg.type === 'viewer:joined' && msg.viewerId) {

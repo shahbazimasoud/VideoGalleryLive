@@ -157,10 +157,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const mseQueueRef = useRef<Uint8Array[]>([]);
   const mseUrlRef = useRef<string | null>(null);
   const mseMimeRef = useRef<string | null>(null);
+  const pendingInitBytesRef = useRef<Uint8Array | null>(null);
   const mseReadyRef = useRef(false);
   const mseBrokenRef = useRef(false);
   const mseStartedRef = useRef(false);
   const mseStartTimerRef = useRef<number | null>(null);
+  const mseResyncCountRef = useRef(0);
+  const mseLastProgressAtRef = useRef(0);
+  const mseLastTimeRef = useRef(-1);
+  const fallbackRequestedRef = useRef(false);
+  const connectStartedAtRef = useRef(0);
 
   const setActiveTransport = useCallback((next: PlaybackTransport) => {
     transportRef.current = next;
@@ -238,15 +244,36 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     [drawBlobToCanvas]
   );
 
+  const requestFallbackMode = useCallback(
+    (active: boolean) => {
+      if (fallbackRequestedRef.current === active) return;
+      fallbackRequestedRef.current = active;
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'relay:fallback_state', streamId, active }));
+        } catch {}
+      }
+      if (active && transportRef.current !== 'webrtc') {
+        if (hasLiveFrameRef.current) {
+          setActiveTransport('frames');
+        }
+      }
+    },
+    [setActiveTransport, streamId]
+  );
+
   const teardownMse = useCallback(() => {
     const wasReady = mseReadyRef.current;
     mseReadyRef.current = false;
     mseStartedRef.current = false;
+    mseLastTimeRef.current = -1;
     if (mseStartTimerRef.current !== null) {
       window.clearTimeout(mseStartTimerRef.current);
       mseStartTimerRef.current = null;
     }
     mseQueueRef.current = [];
+    pendingInitBytesRef.current = null;
     sourceBufferRef.current = null;
     if (wasReady && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       try {
@@ -284,6 +311,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
     const markMseActive = () => {
       mseStartedRef.current = true;
+      mseLastProgressAtRef.current = Date.now();
+      mseResyncCountRef.current = 0;
       if (mseStartTimerRef.current !== null) {
         window.clearTimeout(mseStartTimerRef.current);
         mseStartTimerRef.current = null;
@@ -296,6 +325,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
               wsRef.current.send(JSON.stringify({ type: 'relay:mse_state', streamId, active: true }));
             } catch {}
           }
+        }
+        if (fallbackRequestedRef.current) {
+          requestFallbackMode(false);
         }
         setActiveTransport('mse');
       }
@@ -318,7 +350,60 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           })
           .catch(() => {});
       });
-  }, [setActiveTransport, streamId]);
+  }, [requestFallbackMode, setActiveTransport, streamId]);
+
+  const updateMsePlaybackState = useCallback(() => {
+    const sb = sourceBufferRef.current;
+    const ms = mediaSourceRef.current;
+    const vid = mseVideoRef.current;
+    if (!sb || !ms || ms.readyState !== 'open' || sb.updating || !vid) return;
+    if (!vid.buffered || vid.buffered.length === 0) return;
+
+    const start = vid.buffered.start(0);
+    const end = vid.buffered.end(vid.buffered.length - 1);
+    const duration = end - start;
+
+    if (!mseStartedRef.current) {
+      // Start quickly once ~0.4s is buffered (max 1.2s fallback) so viewers never feel stuck connecting
+      if (duration >= 0.4) {
+        // Start from the beginning of a short GOP so decoding always begins on a keyframe
+        if (duration > 5.0) {
+          try {
+            vid.currentTime = Math.max(start, end - 2.5);
+          } catch {}
+        } else if (vid.currentTime < start || vid.currentTime > end) {
+          try {
+            vid.currentTime = start;
+          } catch {}
+        }
+        tryStartMsePlayback();
+      } else if (mseStartTimerRef.current === null) {
+        mseStartTimerRef.current = window.setTimeout(() => {
+          mseStartTimerRef.current = null;
+          tryStartMsePlayback();
+        }, 1200);
+      }
+      return;
+    }
+
+    // If currentTime drifted before trimmed start, snap safely inside buffered range
+    if (vid.currentTime < start) {
+      try {
+        vid.currentTime = start;
+      } catch {}
+    }
+    const behind = end - vid.currentTime;
+    if (behind > 7.5) {
+      try {
+        vid.currentTime = Math.max(start, end - 2.0);
+      } catch {}
+    }
+    // Gentle smooth catch-up keeps audio natural and avoids stalls
+    vid.playbackRate = behind > 2.8 ? 1.12 : 1.0;
+    if (vid.paused) {
+      tryStartMsePlayback();
+    }
+  }, [tryStartMsePlayback]);
 
   const flushMseQueue = useCallback(() => {
     const sb = sourceBufferRef.current;
@@ -330,68 +415,50 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     if (vid && vid.buffered && vid.buffered.length > 0) {
       const start = vid.buffered.start(0);
       const end = vid.buffered.end(vid.buffered.length - 1);
-      if (end - start > 40) {
+      if (end - start > 35) {
         try {
-          sb.remove(start, end - 15);
+          sb.remove(start, Math.max(start, end - 14));
           return;
         } catch {}
       }
     }
 
-    if (mseQueueRef.current.length === 0) return;
+    // Always evaluate playback startup & live-edge catch-up when SourceBuffer is idle
+    updateMsePlaybackState();
+
+    if (mseQueueRef.current.length === 0) {
+      return;
+    }
 
     const nextChunk = mseQueueRef.current.shift()!;
     try {
       sb.appendBuffer(nextChunk as unknown as BufferSource);
-      if (vid && vid.buffered && vid.buffered.length > 0) {
-        const start = vid.buffered.start(0);
-        const end = vid.buffered.end(vid.buffered.length - 1);
-
-        // Start playback quickly once ~1.2s is buffered (max 2.5s fallback)
-        if (!mseStartedRef.current) {
-          if (end - start >= 1.2) {
-            try {
-              vid.currentTime = Math.max(start, end - 1.5);
-            } catch {}
-            tryStartMsePlayback();
-          } else if (mseStartTimerRef.current === null) {
-            mseStartTimerRef.current = window.setTimeout(() => {
-              mseStartTimerRef.current = null;
-              tryStartMsePlayback();
-            }, 2500);
-          }
-        } else {
-          // Gentle live-edge catch-up: 1.1x speed above 3.5s lag, jump only above 6s lag
-          const behind = end - vid.currentTime;
-          if (behind > 6) {
-            try {
-              vid.currentTime = Math.max(start, end - 2);
-            } catch {}
-          }
-          vid.playbackRate = behind > 3.5 ? 1.1 : 1;
-          if (vid.paused) {
-            tryStartMsePlayback();
-          }
-        }
-      }
     } catch {
+      if (mseResyncCountRef.current < 2 && wsRef.current?.readyState === WebSocket.OPEN) {
+        mseResyncCountRef.current += 1;
+        teardownMse();
+        try {
+          wsRef.current.send(JSON.stringify({ type: 'relay:resync', streamId }));
+        } catch {}
+        return;
+      }
       mseBrokenRef.current = true;
       teardownMse();
-      if (transportRef.current !== 'webrtc') {
-        setActiveTransport('frames');
-      }
+      requestFallbackMode(true);
     }
-  }, [setActiveTransport, teardownMse, tryStartMsePlayback]);
+  }, [requestFallbackMode, streamId, teardownMse, updateMsePlaybackState]);
 
   const initMseWithBytes = useCallback(
     (mime: string, initBytes: Uint8Array) => {
       if (mseBrokenRef.current || transportRef.current === 'webrtc') return;
       if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(mime)) {
         mseBrokenRef.current = true;
+        requestFallbackMode(true);
         return;
       }
 
-      if (mediaSourceRef.current && mseMimeRef.current === mime && sourceBufferRef.current) {
+      // Do not tear down an active or opening MediaSource for the same MIME (preserves queued 0x02 chunks)
+      if (mediaSourceRef.current && mseMimeRef.current === mime && mediaSourceRef.current.readyState !== 'closed') {
         return;
       }
 
@@ -424,13 +491,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         } catch {
           mseBrokenRef.current = true;
           teardownMse();
-          if (transportRef.current !== 'webrtc') {
-            setActiveTransport('frames');
-          }
+          requestFallbackMode(true);
         }
       });
     },
-    [flushMseQueue, setActiveTransport, teardownMse]
+    [flushMseQueue, requestFallbackMode, teardownMse]
   );
 
   const initMseWithHeader = useCallback(
@@ -560,18 +625,27 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
   const requestReconnect = useCallback(() => {
     mseBrokenRef.current = false;
+    mseResyncCountRef.current = 0;
+    fallbackRequestedRef.current = false;
+    connectStartedAtRef.current = Date.now();
+    mseLastProgressAtRef.current = Date.now();
     teardownMse();
     relaySubscribedRef.current = false;
+    setActiveTransport('connecting');
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       closePc();
       subscribeRelay();
     }
-  }, [closePc, subscribeRelay, teardownMse]);
+  }, [closePc, setActiveTransport, subscribeRelay, teardownMse]);
 
   useEffect(() => {
     let active = true;
     mseBrokenRef.current = false;
+    mseResyncCountRef.current = 0;
+    fallbackRequestedRef.current = false;
+    connectStartedAtRef.current = Date.now();
+    mseLastProgressAtRef.current = Date.now();
     relaySubscribedRef.current = false;
     reconnectAttemptRef.current = 0;
 
@@ -623,18 +697,32 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             return;
           }
           if (kind === WS_BIN_MSE_INIT) {
-            if (transportRef.current !== 'webrtc' && mseMimeRef.current) {
-              initMseWithBytes(mseMimeRef.current, payload.slice());
+            if (transportRef.current !== 'webrtc') {
+              const initCopy = payload.slice();
+              if (mseMimeRef.current) {
+                initMseWithBytes(mseMimeRef.current, initCopy);
+              } else {
+                // Hold init packet if it arrived ahead of live:media_mime
+                pendingInitBytesRef.current = initCopy;
+              }
             }
             return;
           }
           if (kind === WS_BIN_MSE_CHUNK) {
             if (transportRef.current !== 'webrtc' && !mseBrokenRef.current) {
-              // Never drop live video clusters during normal playback (prevents WebM freezes)
-              if (mseQueueRef.current.length < 80) {
-                mseQueueRef.current.push(payload.slice());
-                flushMseQueue();
+              if (mseQueueRef.current.length >= 80) {
+                // Request a clean GOP resync instead of silently corrupting WebM stream
+                if (ws.readyState === WebSocket.OPEN) {
+                  mseQueueRef.current = [];
+                  teardownMse();
+                  try {
+                    ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
+                  } catch {}
+                }
+                return;
               }
+              mseQueueRef.current.push(payload.slice());
+              flushMseQueue();
             }
             return;
           }
@@ -722,7 +810,13 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           return;
         }
         if (msg.type === 'live:media_mime' && msg.mime) {
-          mseMimeRef.current = String(msg.mime);
+          const nextMime = String(msg.mime);
+          mseMimeRef.current = nextMime;
+          if (pendingInitBytesRef.current && transportRef.current !== 'webrtc') {
+            const held = pendingInitBytesRef.current;
+            pendingInitBytesRef.current = null;
+            initMseWithBytes(nextMime, held);
+          }
           return;
         }
         if (msg.type === 'live:media_init' && msg.mime && msg.data) {
@@ -894,6 +988,68 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId]);
+
+  // Automatic stall recovery & Safari/unsupported-MSE fallback watchdog
+  useEffect(() => {
+    if (!stream || stream.status !== 'live' || !broadcasterOnline) return;
+    let askedInitialResync = false;
+    const timer = window.setInterval(() => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const now = Date.now();
+      const mode = transportRef.current;
+
+      if (mode === 'connecting') {
+        const waited = now - (connectStartedAtRef.current || now);
+        if (waited > 4500 && !askedInitialResync) {
+          askedInitialResync = true;
+          try {
+            ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
+          } catch {}
+        }
+        if (waited > 7500 && !fallbackRequestedRef.current) {
+          requestFallbackMode(true);
+        }
+        return;
+      }
+
+      if (mode === 'mse') {
+        const vid = mseVideoRef.current;
+        if (!vid) return;
+        const ct = vid.currentTime;
+        if (Math.abs(ct - mseLastTimeRef.current) > 0.05) {
+          mseLastTimeRef.current = ct;
+          mseLastProgressAtRef.current = now;
+          return;
+        }
+        const stalledMs = now - (mseLastProgressAtRef.current || now);
+        if (stalledMs > 4500 && vid.buffered && vid.buffered.length > 0) {
+          const end = vid.buffered.end(vid.buffered.length - 1);
+          if (end - ct > 0.5) {
+            try {
+              vid.currentTime = Math.max(vid.buffered.start(0), end - 1.5);
+              vid.play().catch(() => {});
+            } catch {}
+          }
+        }
+        if (stalledMs > 8500) {
+          mseLastProgressAtRef.current = now;
+          if (mseResyncCountRef.current < 2) {
+            mseResyncCountRef.current += 1;
+            teardownMse();
+            try {
+              ws.send(JSON.stringify({ type: 'relay:resync', streamId }));
+            } catch {}
+          } else {
+            mseBrokenRef.current = true;
+            teardownMse();
+            requestFallbackMode(true);
+          }
+        }
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [broadcasterOnline, requestFallbackMode, stream, streamId, teardownMse]);
 
   // Live duration ticker
   useEffect(() => {
@@ -1202,6 +1358,20 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     autoPlay
                     muted={muted}
                     playsInline
+                    onError={() => {
+                      if (transportRef.current === 'webrtc') return;
+                      if (mseResyncCountRef.current < 1 && wsRef.current?.readyState === WebSocket.OPEN) {
+                        mseResyncCountRef.current += 1;
+                        teardownMse();
+                        try {
+                          wsRef.current.send(JSON.stringify({ type: 'relay:resync', streamId }));
+                        } catch {}
+                      } else {
+                        mseBrokenRef.current = true;
+                        teardownMse();
+                        requestFallbackMode(true);
+                      }
+                    }}
                     className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
                       transport === 'mse' ? 'opacity-100 z-[3]' : 'opacity-0 pointer-events-none z-[1]'
                     }`}
