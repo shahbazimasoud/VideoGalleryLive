@@ -550,7 +550,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (!room || room.broadcasterWs !== ws) return;
         const mime = sanitizePlainText(msg?.mime, 80);
         const ext = msg?.ext === 'mp4' ? 'mp4' : 'webm';
-        if (/^video\/(webm|mp4)/i.test(mime)) {
+        if (/^(video|audio)\/(webm|mp4|ogg)/i.test(mime)) {
           room.relayMime = mime;
         }
         resetRoomLiveBuffers(room);
@@ -569,7 +569,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const room = getRoom(ws.streamId);
         if (!room || room.broadcasterWs !== ws) return;
         const mime = sanitizePlainText(msg?.mime, 80);
-        if (!/^video\/(webm|mp4)/i.test(mime)) return;
+        if (!/^(video|audio)\/(webm|mp4|ogg)/i.test(mime)) return;
         room.relayMime = mime;
         for (const viewer of room.viewers.values()) {
           if (viewer.relaySubscribed) {

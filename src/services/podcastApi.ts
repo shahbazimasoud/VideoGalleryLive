@@ -93,6 +93,9 @@ export interface PodcastPermissionsDto {
   canManageSettings: boolean;
   canFeatureHome: boolean;
   canViewReports?: boolean;
+  canViewAnalytics?: boolean;
+  canGoLivePodcasts?: boolean;
+  canManageLivePodcasts?: boolean;
   categoryScope: 'all' | 'specific';
   allowedCategoryIds: string[];
   ownedCategoryIds?: string[];

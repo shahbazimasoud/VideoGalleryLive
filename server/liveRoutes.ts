@@ -8,6 +8,11 @@ import {
   VideoGalleryActor,
 } from './galleryService';
 import {
+  canAccessPodcastCategory,
+  listPodcastCategories,
+  resolvePodcastPermissions,
+} from './podcastService';
+import {
   createLiveStream,
   deleteLiveStreamRecord,
   deleteStreamChatMessage,
@@ -17,6 +22,7 @@ import {
   getStreamRecord,
   incrementStreamLike,
   listStreams,
+  LiveStreamKind,
   PRESET_LIVE_REACTIONS,
   toPublicChatMessage,
   toPublicLiveDto,
@@ -82,6 +88,38 @@ async function requireActor(req: Request, res: Response): Promise<VideoGalleryAc
   return actor;
 }
 
+function parseStreamKindQuery(raw: unknown, fallback: LiveStreamKind | 'all' = 'video'): LiveStreamKind | 'all' {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'podcast') return 'podcast';
+  if (s === 'video') return 'video';
+  if (s === 'all') return 'all';
+  return fallback;
+}
+
+async function resolveKindPermissions(actor: VideoGalleryActor, kind: LiveStreamKind): Promise<{
+  canManageAll: boolean;
+  canGoLive: boolean;
+}> {
+  if (kind === 'podcast') {
+    const categories = await listPodcastCategories();
+    const perms = resolvePodcastPermissions(actor, categories);
+    const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageLivePodcasts || perms.canManageSettings);
+    const hasAllowedChannel = categories.some((c) => canAccessPodcastCategory(perms, c.id));
+    const canGoLive = Boolean(
+      perms.isSuperAdmin || (perms.canGoLivePodcasts && hasAllowedChannel)
+    );
+    return { canManageAll, canGoLive };
+  }
+  const categories = await listAllCategories();
+  const perms = resolveGalleryPermissions(actor, categories);
+  return {
+    canManageAll: Boolean(perms.isSuperAdmin || perms.canManageSettings),
+    canGoLive: Boolean(
+      perms.isSuperAdmin || perms.canUploadVideos || perms.canUploadToCategoryIds.length > 0
+    ),
+  };
+}
+
 // Public ICE configuration for WebRTC connections
 liveRouter.get('/live/ice-servers', (req: Request, res: Response) => {
   const cfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
@@ -99,12 +137,18 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
   if (!actor) return;
 
   try {
-    const categories = await listAllCategories();
-    const perms = resolveGalleryPermissions(actor, categories);
-    const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
-    const canGoLive = Boolean(
-      perms.isSuperAdmin || perms.canUploadVideos || perms.canUploadToCategoryIds.length > 0
-    );
+    const kindParam = parseStreamKindQuery(req.query.kind, 'video');
+    const [videoAccess, podcastAccess] = await Promise.all([
+      resolveKindPermissions(actor, 'video'),
+      resolveKindPermissions(actor, 'podcast'),
+    ]);
+
+    const canManageStream = (s: { streamKind?: LiveStreamKind; hostUserId: string }) => {
+      const k: LiveStreamKind = s.streamKind === 'podcast' ? 'podcast' : 'video';
+      const acc = k === 'podcast' ? podcastAccess : videoAccess;
+      if (acc.canManageAll) return true;
+      return acc.canGoLive && s.hostUserId === actor.userId;
+    };
 
     const rawStatus = String(req.query.status || 'all').toLowerCase();
     const status: 'live' | 'ended' | 'all' =
@@ -116,21 +160,27 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
       includeHiddenFromHome: true,
       status,
       categoryId,
+      kind: kindParam,
     });
 
-    const visibleStreams = canManageAll
-      ? allStreams
-      : canGoLive
-      ? allStreams.filter((s) => s.hostUserId === actor.userId)
-      : [];
+    const visibleStreams = allStreams.filter(canManageStream);
 
-    const scopeBase = canManageAll
-      ? listStreams({ includeInternal: true, includeHiddenFromHome: true, status: 'all' })
-      : canGoLive
-      ? listStreams({ includeInternal: true, includeHiddenFromHome: true, status: 'all' }).filter(
-          (s) => s.hostUserId === actor.userId
-        )
-      : [];
+    const scopeBase = listStreams({
+      includeInternal: true,
+      includeHiddenFromHome: true,
+      status: 'all',
+      kind: kindParam,
+    }).filter(canManageStream);
+
+    const activeAccess = kindParam === 'podcast' ? podcastAccess : videoAccess;
+    const canManageAll =
+      kindParam === 'all'
+        ? videoAccess.canManageAll || podcastAccess.canManageAll
+        : activeAccess.canManageAll;
+    const canGoLive =
+      kindParam === 'all'
+        ? videoAccess.canGoLive || podcastAccess.canGoLive
+        : activeAccess.canGoLive;
 
     const stats = {
       total: scopeBase.length,
@@ -191,9 +241,10 @@ liveRouter.post('/live/manage/streams/bulk', async (req: Request, res: Response)
   }
 
   try {
-    const categories = await listAllCategories();
-    const perms = resolveGalleryPermissions(actor, categories);
-    const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+    const [videoAccess, podcastAccess] = await Promise.all([
+      resolveKindPermissions(actor, 'video'),
+      resolveKindPermissions(actor, 'podcast'),
+    ]);
 
     const updatedIds: string[] = [];
     const skippedIds: string[] = [];
@@ -201,6 +252,8 @@ liveRouter.post('/live/manage/streams/bulk', async (req: Request, res: Response)
 
     for (const streamId of uniqueIds) {
       const record = getStreamRecord(streamId);
+      const recKind: LiveStreamKind = record?.streamKind === 'podcast' ? 'podcast' : 'video';
+      const canManageAll = recKind === 'podcast' ? podcastAccess.canManageAll : videoAccess.canManageAll;
       if (!record || (!canManageAll && record.hostUserId !== actor.userId)) {
         skippedIds.push(streamId);
         continue;
@@ -289,9 +342,8 @@ liveRouter.get('/live/manage/streams/:id/comments', async (req: Request, res: Re
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
 
-  const categories = await listAllCategories();
-  const perms = resolveGalleryPermissions(actor, categories);
-  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
   if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'شما مجاز به مشاهده کامنت‌های این پخش نیستید.' });
   }
@@ -315,9 +367,8 @@ liveRouter.delete('/live/manage/streams/:id/comments/:msgId', async (req: Reques
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
 
-  const categories = await listAllCategories();
-  const perms = resolveGalleryPermissions(actor, categories);
-  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
   if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'شما مجاز به حذف کامنت‌های این پخش نیستید.' });
   }
@@ -337,18 +388,24 @@ liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
     const rawStatus = String(req.query.status || 'all').toLowerCase();
     const status: 'live' | 'ended' | 'all' =
       rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
+    const kind = parseStreamKindQuery(req.query.kind, 'all');
     const categoryId = String(req.query.categoryId || '').trim();
     const streams = listStreams({
       includeInternal: Boolean(actor),
       includeHiddenFromHome: false,
       status,
       categoryId,
+      kind,
     });
     const activeCount = streams.filter((s) => s.status === 'live').length;
+    const videoActiveCount = streams.filter((s) => s.status === 'live' && s.streamKind !== 'podcast').length;
+    const podcastActiveCount = streams.filter((s) => s.status === 'live' && s.streamKind === 'podcast').length;
     return res.json({
       success: true,
       streams,
       activeCount,
+      videoActiveCount,
+      podcastActiveCount,
     });
   } catch (err: any) {
     return res.status(500).json({ success: false, error: err?.message || 'خطا در دریافت پخش‌های زنده' });
@@ -450,9 +507,8 @@ liveRouter.post('/live/streams/:id/recording/finalize', async (req: Request, res
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  const categories = await listAllCategories();
-  const perms = resolveGalleryPermissions(actor, categories);
-  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
   if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'دسترسی غیرمجاز.' });
   }
@@ -466,25 +522,46 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
   if (!actor) return;
 
   try {
-    const categories = await listAllCategories();
-    const perms = resolveGalleryPermissions(actor, categories);
+    const streamKind: LiveStreamKind =
+      String(req.body?.streamKind || '').trim().toLowerCase() === 'podcast' ? 'podcast' : 'video';
     const requestedCatId = String(req.body?.categoryId || '').trim();
-    const targetCategory = categories.find((c) => c.id === requestedCatId);
+    let targetCategory: { id: string; name: string; color?: string } | undefined;
 
-    if (!targetCategory) {
-      return res.status(400).json({ success: false, error: 'کانال یا دسته‌بندی انتخاب‌شده معتبر نیست.' });
-    }
-
-    const canBroadcastInCat =
-      perms.isSuperAdmin ||
-      perms.canUploadVideos ||
-      perms.canUploadToCategoryIds.includes(targetCategory.id);
-
-    if (!canBroadcastInCat) {
-      return res.status(403).json({
-        success: false,
-        error: 'شما مجوز شروع پخش زنده در این کانال را ندارید.',
-      });
+    if (streamKind === 'podcast') {
+      const pCategories = await listPodcastCategories();
+      const perms = resolvePodcastPermissions(actor, pCategories);
+      const found = pCategories.find((c) => c.id === requestedCatId);
+      if (!found) {
+        return res.status(400).json({ success: false, error: 'کانال پادکست انتخاب‌شده معتبر نیست.' });
+      }
+      const canBroadcastInCat =
+        perms.isSuperAdmin ||
+        (perms.canGoLivePodcasts && canAccessPodcastCategory(perms, found.id));
+      if (!canBroadcastInCat) {
+        return res.status(403).json({
+          success: false,
+          error: 'شما مجوز شروع پخش زنده در این کانال پادکست را ندارید.',
+        });
+      }
+      targetCategory = { id: found.id, name: found.name, color: 'violet' };
+    } else {
+      const categories = await listAllCategories();
+      const perms = resolveGalleryPermissions(actor, categories);
+      const found = categories.find((c) => c.id === requestedCatId);
+      if (!found) {
+        return res.status(400).json({ success: false, error: 'کانال یا دسته‌بندی انتخاب‌شده معتبر نیست.' });
+      }
+      const canBroadcastInCat =
+        perms.isSuperAdmin ||
+        perms.canUploadVideos ||
+        perms.canUploadToCategoryIds.includes(found.id);
+      if (!canBroadcastInCat) {
+        return res.status(403).json({
+          success: false,
+          error: 'شما مجوز شروع پخش زنده در این کانال را ندارید.',
+        });
+      }
+      targetCategory = { id: found.id, name: found.name, color: found.color || 'rose' };
     }
 
     const title = String(req.body?.title || '').trim();
@@ -493,11 +570,12 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
     }
 
     const { dto, broadcasterKey } = createLiveStream({
+      streamKind,
       title,
       description: typeof req.body?.description === 'string' ? req.body.description : '',
       categoryId: targetCategory.id,
       categoryName: targetCategory.name,
-      categoryColor: targetCategory.color || 'rose',
+      categoryColor: targetCategory.color || (streamKind === 'podcast' ? 'violet' : 'rose'),
       visibility: req.body?.visibility === 'internal' ? 'internal' : 'public',
       showOnHome: req.body?.showOnHome !== false,
       hostUserId: actor.userId,
@@ -509,15 +587,16 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
       allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
       qualityPreset: req.body?.qualityPreset,
       deviceType: req.body?.deviceType,
+      previewImageDataUrl: typeof req.body?.previewImageDataUrl === 'string' ? req.body.previewImageDataUrl : null,
     });
 
     broadcastLobbyEvent('live:started', dto);
 
     addAuditLog({
-      action: 'LIVE_STREAM_STARTED',
+      action: streamKind === 'podcast' ? 'PODCAST_LIVE_STREAM_STARTED' : 'LIVE_STREAM_STARTED',
       username: actor.username,
       ip_address: actor.clientIp,
-      details: `شروع پخش زنده «${dto.title}» در کانال «${dto.categoryName}»`,
+      details: `شروع پخش زنده ${streamKind === 'podcast' ? 'پادکست ' : ''}«${dto.title}» در کانال «${dto.categoryName}»`,
       level: 'info',
     }).catch(() => {});
 
@@ -544,9 +623,8 @@ liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  const categories = await listAllCategories();
-  const perms = resolveGalleryPermissions(actor, categories);
-  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
   if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر مجاز به ویرایش این پخش است.' });
   }
@@ -582,9 +660,8 @@ liveRouter.post('/live/streams/:id/end', async (req: Request, res: Response) => 
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  const categories = await listAllCategories();
-  const perms = resolveGalleryPermissions(actor, categories);
-  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
   if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر مجاز به پایان دادن این پخش است.' });
   }
@@ -592,10 +669,10 @@ liveRouter.post('/live/streams/:id/end', async (req: Request, res: Response) => 
   notifyStreamEnded(streamId);
 
   addAuditLog({
-    action: 'LIVE_STREAM_ENDED',
+    action: recKind === 'podcast' ? 'PODCAST_LIVE_STREAM_ENDED' : 'LIVE_STREAM_ENDED',
     username: actor.username,
     ip_address: actor.clientIp,
-    details: `پایان پخش زنده «${record.title}» (اوج بینندگان: ${record.peakViewers})`,
+    details: `پایان پخش زنده ${recKind === 'podcast' ? 'پادکست ' : ''}«${record.title}» (اوج مخاطبان: ${record.peakViewers})`,
     level: 'info',
   }).catch(() => {});
 
@@ -632,6 +709,25 @@ liveRouter.get('/live/channels', async (req: Request, res: Response) => {
   const actor = await requireActor(req, res);
   if (!actor) return;
   try {
+    const kind = String(req.query.kind || 'video').trim().toLowerCase() === 'podcast' ? 'podcast' : 'video';
+    if (kind === 'podcast') {
+      const pCategories = await listPodcastCategories();
+      const perms = resolvePodcastPermissions(actor, pCategories);
+      const channels = pCategories
+        .filter((c) => perms.isSuperAdmin || (perms.canGoLivePodcasts && canAccessPodcastCategory(perms, c.id)))
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          color: 'violet',
+          parentId: c.parentId || null,
+          visibility: c.visibility || 'public',
+        }));
+      return res.json({
+        success: true,
+        canGoLive: channels.length > 0 && (perms.isSuperAdmin || perms.canGoLivePodcasts),
+        channels,
+      });
+    }
     const categories = await listAllCategories();
     const perms = resolveGalleryPermissions(actor, categories);
     const channels = categories
@@ -668,9 +764,8 @@ liveRouter.delete('/live/streams/:id', async (req: Request, res: Response) => {
   if (!record) {
     return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
   }
-  const categories = await listAllCategories();
-  const perms = resolveGalleryPermissions(actor, categories);
-  const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
   if (!canManageAll && record.hostUserId !== actor.userId) {
     return res.status(403).json({ success: false, error: 'شما مجاز به حذف این رکورد نیستید.' });
   }
@@ -681,10 +776,10 @@ liveRouter.delete('/live/streams/:id', async (req: Request, res: Response) => {
   deleteLiveStreamRecord(streamId);
   broadcastLobbyDeleted(streamId);
   addAuditLog({
-    action: 'LIVE_STREAM_DELETED',
+    action: recKind === 'podcast' ? 'PODCAST_LIVE_STREAM_DELETED' : 'LIVE_STREAM_DELETED',
     username: actor.username,
     ip_address: actor.clientIp,
-    details: `حذف پخش زنده «${titleSnapshot}»`,
+    details: `حذف پخش زنده ${recKind === 'podcast' ? 'پادکست ' : ''}«${titleSnapshot}»`,
     level: 'warning',
   }).catch(() => {});
   return res.json({ success: true });

@@ -86,6 +86,8 @@ export interface PodcastPermissions {
   canFeatureHome: boolean;
   canViewReports: boolean;
   canViewAnalytics: boolean;
+  canGoLivePodcasts: boolean;
+  canManageLivePodcasts: boolean;
   categoryScope: 'all' | 'specific';
   allowedCategoryIds: string[];
   ownedCategoryIds: string[];
@@ -636,6 +638,8 @@ export function resolvePodcastPermissions(
       canFeatureHome: true,
       canViewReports: true,
       canViewAnalytics: true,
+      canGoLivePodcasts: true,
+      canManageLivePodcasts: true,
       categoryScope: 'all',
       allowedCategoryIds: [],
       ownedCategoryIds: allCatIds,
@@ -693,6 +697,14 @@ export function resolvePodcastPermissions(
       p.canViewPodcastAnalytics !== undefined
         ? Boolean(p.canViewPodcastAnalytics)
         : Boolean(canView || p.canManagePodcastSettings || p.canManageGallerySettings),
+    canGoLivePodcasts:
+      p.canGoLivePodcasts !== undefined
+        ? Boolean(p.canGoLivePodcasts)
+        : Boolean(p.canUploadPodcasts || ownedCategoryIds.length > 0),
+    canManageLivePodcasts:
+      p.canManageLivePodcasts !== undefined
+        ? Boolean(p.canManageLivePodcasts)
+        : Boolean(p.canManagePodcastSettings),
     categoryScope: scope,
     allowedCategoryIds: rawAllowed,
     ownedCategoryIds,

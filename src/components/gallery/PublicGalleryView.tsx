@@ -68,6 +68,7 @@ import { VideoPlayerModal } from './VideoPlayerModal';
 import { LiveBroadcastsSection } from './LiveBroadcastsSection';
 import { LiveStreamViewerModal } from './LiveStreamViewerModal';
 import { GoLiveStudioModal } from './GoLiveStudioModal';
+import { GoLivePodcastStudioModal } from '../podcasts/GoLivePodcastStudioModal';
 import {
   fetchLiveChannels,
   fetchLiveStreams,
@@ -305,7 +306,9 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
   const [liveStreams, setLiveStreams] = useState<LiveStreamDto[]>([]);
   const [activeLiveStream, setActiveLiveStream] = useState<LiveStreamDto | null>(null);
   const [goLiveOpen, setGoLiveOpen] = useState(false);
+  const [goLivePodcastOpen, setGoLivePodcastOpen] = useState(false);
   const [canGoLive, setCanGoLive] = useState(false);
+  const [canGoLivePodcast, setCanGoLivePodcast] = useState(false);
 
   const liveEnabled = settings?.publicLiveEnabled !== false;
   const activeLiveCount = useMemo(
@@ -421,15 +424,23 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
   useEffect(() => {
     if (!isAuthenticated || !liveEnabled) {
       setCanGoLive(false);
+      setCanGoLivePodcast(false);
       return;
     }
     let active = true;
-    fetchLiveChannels()
+    fetchLiveChannels('video')
       .then((res) => {
         if (active) setCanGoLive(Boolean(res.canGoLive));
       })
       .catch(() => {
         if (active) setCanGoLive(false);
+      });
+    fetchLiveChannels('podcast')
+      .then((res) => {
+        if (active) setCanGoLivePodcast(Boolean(res.canGoLive));
+      })
+      .catch(() => {
+        if (active) setCanGoLivePodcast(false);
       });
     return () => {
       active = false;
@@ -1736,30 +1747,50 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                 isEn={isEn}
                 isLightMode={isLightMode}
                 canGoLive={isAuthenticated && canGoLive}
+                canGoLivePodcast={isAuthenticated && canGoLivePodcast}
                 onSelectStream={(s) => setActiveLiveStream(s)}
                 onOpenGoLive={() => setGoLiveOpen(true)}
+                onOpenGoLivePodcast={() => setGoLivePodcastOpen(true)}
               />
             ) : isPodcastView ? (
-              <PublicPodcastSection
-                mode="full"
-                settings={podcastSettings}
-                categories={podcastCategories}
-                episodes={podcastEpisodes}
-                featuredEpisode={featuredPodcast}
-                isAuthenticated={isAuthenticated}
-                isLightMode={isLightMode}
-                isEn={isEn}
-                isRtl={isRtl}
-                onNotify={showToast}
-                selectedCategoryId={selectedPodcastCatId}
-                onSelectedCategoryChange={setSelectedPodcastCatId}
-                channelsHeading={sidebarPodcastChannelsTitle}
-                externalSearchQuery={debouncedSearch}
-                onExternalSearchChange={(q) => {
-                  setSearchInput(q);
-                  setDebouncedSearch(q);
-                }}
-              />
+              <div className="space-y-8">
+                {liveEnabled && (
+                  <LiveBroadcastsSection
+                    mode="shelf"
+                    shelfKind="podcast"
+                    streams={
+                      selectedPodcastCatId
+                        ? liveStreams.filter((s) => s.categoryId === selectedPodcastCatId)
+                        : liveStreams
+                    }
+                    isEn={isEn}
+                    isLightMode={isLightMode}
+                    channelTitle={podcastCategories.find((c) => c.id === selectedPodcastCatId)?.name}
+                    onSelectStream={(s) => setActiveLiveStream(s)}
+                    onViewAllLive={() => selectFeed('live')}
+                  />
+                )}
+                <PublicPodcastSection
+                  mode="full"
+                  settings={podcastSettings}
+                  categories={podcastCategories}
+                  episodes={podcastEpisodes}
+                  featuredEpisode={featuredPodcast}
+                  isAuthenticated={isAuthenticated}
+                  isLightMode={isLightMode}
+                  isEn={isEn}
+                  isRtl={isRtl}
+                  onNotify={showToast}
+                  selectedCategoryId={selectedPodcastCatId}
+                  onSelectedCategoryChange={setSelectedPodcastCatId}
+                  channelsHeading={sidebarPodcastChannelsTitle}
+                  externalSearchQuery={debouncedSearch}
+                  onExternalSearchChange={(q) => {
+                    setSearchInput(q);
+                    setDebouncedSearch(q);
+                  }}
+                />
+              </div>
             ) : (
             <>
             {liveEnabled && (
@@ -3392,6 +3423,26 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
             isEn
               ? `Live broadcast "${s.title}" is now on air!`
               : `پخش زنده «${s.title}» با موفقیت شروع شد!`
+          );
+        }}
+        onStreamEnded={(s) => {
+          setLiveStreams((prev) => [s, ...prev.filter((x) => x.id !== s.id)]);
+        }}
+      />
+      <GoLivePodcastStudioModal
+        open={liveEnabled && goLivePodcastOpen}
+        isLightMode={isLightMode}
+        isRtl={isRtl}
+        isEn={isEn}
+        defaultCategoryId={selectedPodcastCatId || undefined}
+        onClose={() => setGoLivePodcastOpen(false)}
+        onStreamStarted={(s) => {
+          setLiveStreams((prev) => [s, ...prev.filter((x) => x.id !== s.id)]);
+          showToast(
+            'success',
+            isEn
+              ? `Live podcast "${s.title}" is now on air!`
+              : `پخش زنده پادکست «${s.title}» با موفقیت شروع شد!`
           );
         }}
         onStreamEnded={(s) => {

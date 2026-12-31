@@ -30,6 +30,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Radio,
 } from 'lucide-react';
 import {
   PodcastCategoryDto,
@@ -55,6 +56,9 @@ import {
   getDescendantPodcastCategoryIds,
   getPodcastCategoryBreadcrumb,
 } from './podcastCategoryTree';
+import { LiveManagementTab } from '../gallery/LiveManagementTab';
+import { GoLivePodcastStudioModal } from './GoLivePodcastStudioModal';
+import { fetchLiveChannels, fetchManageLiveStreams, LiveManageStats } from '../../services/liveApi';
 
 interface PodcastManagementViewProps {
   isLightMode: boolean;
@@ -92,7 +96,11 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
   const [categories, setCategories] = useState<PodcastCategoryDto[]>([]);
   const [permissions, setPermissions] = useState<PodcastPermissionsDto | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeSubTab, setActiveSubTab] = useState<'episodes' | 'channels'>('episodes');
+  const [activeSubTab, setActiveSubTab] = useState<'episodes' | 'channels' | 'live'>('episodes');
+  const [canGoLivePodcastServer, setCanGoLivePodcastServer] = useState(false);
+  const [livePodcastActiveCount, setLivePodcastActiveCount] = useState(0);
+  const [goLivePodcastOpen, setGoLivePodcastOpen] = useState(false);
+  const [liveRefreshSignal, setLiveRefreshSignal] = useState(0);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
@@ -168,6 +176,32 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const loadLiveMeta = useCallback(() => {
+    fetchLiveChannels('podcast')
+      .then((res) => setCanGoLivePodcastServer(Boolean(res.canGoLive)))
+      .catch(() => setCanGoLivePodcastServer(false));
+    fetchManageLiveStreams({ status: 'all', kind: 'podcast' })
+      .then((res) => {
+        if (res.stats) setLivePodcastActiveCount(res.stats.liveCount || 0);
+        if (res.canGoLive) setCanGoLivePodcastServer(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    loadLiveMeta();
+  }, [loadLiveMeta, liveRefreshSignal]);
+
+  const canGoLivePodcast = Boolean(
+    permissions?.isSuperAdmin || permissions?.canGoLivePodcasts || canGoLivePodcastServer
+  );
+  const canViewLivePodcastTab = Boolean(
+    canGoLivePodcast || permissions?.canManageLivePodcasts || permissions?.canManageSettings
+  );
+  const handleLiveStatsChange = useCallback((s: LiveManageStats) => {
+    setLivePodcastActiveCount(s.liveCount || 0);
+  }, []);
 
   const orderedCategories = useMemo(() => buildOrderedPodcastCategoryList(categories), [categories]);
 
@@ -759,7 +793,10 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => void loadData()}
+              onClick={() => {
+                void loadData();
+                loadLiveMeta();
+              }}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium border transition cursor-pointer whitespace-nowrap shrink-0 ${
                 isLightMode ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50' : 'bg-white/5 border-white/15 text-slate-200 hover:bg-white/10'
               }`}
@@ -768,6 +805,16 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>{isEn ? 'Refresh' : 'بروزرسانی'}</span>
             </button>
+            {canGoLivePodcast && (
+              <button
+                type="button"
+                onClick={() => setGoLivePodcastOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white shadow-lg shadow-violet-600/25 transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                <span>{isEn ? 'Go Live' : 'پخش زنده'}</span>
+              </button>
+            )}
             {(permissions?.isSuperAdmin || permissions?.canUploadPodcasts || (permissions?.ownedCategoryIds && permissions.ownedCategoryIds.length > 0)) && (
               <button
                 type="button"
@@ -847,6 +894,26 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
           >
             {isEn ? `Channels (${categories.length})` : `کانال‌ها (${categories.length})`}
           </button>
+          {canViewLivePodcastTab && (
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('live')}
+              className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                activeSubTab === 'live'
+                  ? 'bg-violet-600 text-white shadow-sm'
+                  : mutedCls
+              }`}
+            >
+              <Radio className={`w-3.5 h-3.5 ${livePodcastActiveCount > 0 ? 'animate-pulse' : ''}`} />
+              <span>{isEn ? 'Live Broadcasts' : 'پخش‌های زنده'}</span>
+              {livePodcastActiveCount > 0 && (
+                <span className="relative flex h-2 w-2 ms-0.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-violet-400 opacity-85" />
+                  <span className={`relative inline-flex rounded-full h-2 w-2 ${activeSubTab === 'live' ? 'bg-white' : 'bg-violet-500'}`} />
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {activeSubTab === 'channels' && (permissions?.isSuperAdmin || permissions?.canManageCategories || permissions?.canCreateCategories) && (
@@ -870,6 +937,21 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
           </button>
         )}
       </div>
+
+      {/* Live Broadcasts Tab */}
+      {activeSubTab === 'live' && (
+        <LiveManagementTab
+          kind="podcast"
+          isLightMode={isLightMode}
+          isRtl={isRtl}
+          isEn={isEn}
+          canGoLive={canGoLivePodcast}
+          refreshSignal={liveRefreshSignal}
+          onOpenGoLive={() => setGoLivePodcastOpen(true)}
+          onNotify={showToast}
+          onStatsChange={handleLiveStatsChange}
+        />
+      )}
 
       {/* Episodes Tab */}
       {activeSubTab === 'episodes' && (
@@ -2238,6 +2320,28 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
           </div>
         </div>
       )}
+
+      <GoLivePodcastStudioModal
+        open={goLivePodcastOpen}
+        isLightMode={isLightMode}
+        isRtl={isRtl}
+        isEn={isEn}
+        defaultCategoryId={categoryFilter !== 'all' ? categoryFilter : undefined}
+        onClose={() => setGoLivePodcastOpen(false)}
+        onStreamStarted={(s) => {
+          setLiveRefreshSignal((n) => n + 1);
+          setActiveSubTab('live');
+          showToast(
+            'success',
+            isEn
+              ? `Live podcast "${s.title}" is now on air!`
+              : `پخش زنده پادکست «${s.title}» با موفقیت شروع شد!`
+          );
+        }}
+        onStreamEnded={() => {
+          setLiveRefreshSignal((n) => n + 1);
+        }}
+      />
     </div>
   );
 };

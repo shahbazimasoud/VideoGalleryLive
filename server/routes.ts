@@ -1380,6 +1380,8 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
             effectivePolicy.canFeaturePodcastHome ||
             effectivePolicy.canViewPodcastReports ||
             effectivePolicy.canViewPodcastAnalytics ||
+            effectivePolicy.canGoLivePodcasts ||
+            effectivePolicy.canManageLivePodcasts ||
             effectivePolicy.canViewSettings ||
             effectivePolicy.canViewLogs ||
             effectivePolicy.canCheckUpdate ||

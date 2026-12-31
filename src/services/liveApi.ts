@@ -2,6 +2,7 @@ import { getAuthToken } from './httpAuth';
 
 export type LiveStreamStatus = 'live' | 'ended';
 export type LiveStreamVisibility = 'public' | 'internal';
+export type LiveStreamKind = 'video' | 'podcast';
 export type LiveQualityPreset = '720p' | '480p' | '360p';
 
 // Binary WS relay magic bytes — must match server/liveWsHub.ts
@@ -29,6 +30,7 @@ export interface LiveChatMessageDto {
 
 export interface LiveStreamDto {
   id: string;
+  streamKind?: LiveStreamKind;
   title: string;
   description: string;
   categoryId: string;
@@ -217,10 +219,17 @@ export function buildLiveReplayUrl(streamId: string, download = false): string {
 export async function fetchLiveStreams(params?: {
   status?: 'live' | 'ended' | 'all';
   categoryId?: string;
-}): Promise<{ streams: LiveStreamDto[]; activeCount: number }> {
+  kind?: LiveStreamKind | 'all';
+}): Promise<{
+  streams: LiveStreamDto[];
+  activeCount: number;
+  videoActiveCount?: number;
+  podcastActiveCount?: number;
+}> {
   const qs = new URLSearchParams();
   if (params?.status) qs.set('status', params.status);
   if (params?.categoryId) qs.set('categoryId', params.categoryId);
+  if (params?.kind) qs.set('kind', params.kind);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`/api/live/public/streams${suffix}`, { headers: authHeaders(false) });
   return parseJson(res);
@@ -239,6 +248,7 @@ export interface LiveManageStats {
 export async function fetchManageLiveStreams(params?: {
   status?: 'live' | 'ended' | 'all';
   categoryId?: string;
+  kind?: LiveStreamKind | 'all';
 }): Promise<{
   streams: LiveStreamDto[];
   stats: LiveManageStats;
@@ -248,6 +258,7 @@ export async function fetchManageLiveStreams(params?: {
   const qs = new URLSearchParams();
   if (params?.status) qs.set('status', params.status);
   if (params?.categoryId) qs.set('categoryId', params.categoryId);
+  if (params?.kind) qs.set('kind', params.kind);
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`/api/live/manage/streams${suffix}`, { headers: authHeaders(false) });
   return parseJson(res);
@@ -290,15 +301,17 @@ export async function fetchLiveStreamDetail(streamId: string): Promise<{
   return parseJson(res);
 }
 
-export async function fetchLiveChannels(): Promise<{
+export async function fetchLiveChannels(kind: LiveStreamKind = 'video'): Promise<{
   canGoLive: boolean;
   channels: LiveChannelOption[];
 }> {
-  const res = await fetch('/api/live/channels', { headers: authHeaders(false) });
+  const suffix = kind === 'podcast' ? '?kind=podcast' : '';
+  const res = await fetch(`/api/live/channels${suffix}`, { headers: authHeaders(false) });
   return parseJson(res);
 }
 
 export async function createLiveStream(payload: {
+  streamKind?: LiveStreamKind;
   title: string;
   description?: string;
   categoryId: string;
@@ -310,6 +323,7 @@ export async function createLiveStream(payload: {
   allowedReactions?: string[];
   qualityPreset?: LiveQualityPreset;
   deviceType?: 'mobile' | 'desktop';
+  previewImageDataUrl?: string | null;
 }): Promise<{
   stream: LiveStreamDto;
   broadcasterKey: string;

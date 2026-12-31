@@ -1172,6 +1172,8 @@ export interface AccessPolicy {
   canFeaturePodcastHome?: boolean;
   canViewPodcastReports?: boolean;
   canViewPodcastAnalytics?: boolean;
+  canGoLivePodcasts?: boolean;
+  canManageLivePodcasts?: boolean;
   podcastCategoryScope?: 'all' | 'specific';
   allowedPodcastCategoryIds?: string[];
 

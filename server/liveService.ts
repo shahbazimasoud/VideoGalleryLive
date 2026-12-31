@@ -5,6 +5,7 @@ import type { WebSocket } from 'ws';
 
 export type LiveStreamStatus = 'live' | 'ended';
 export type LiveStreamVisibility = 'public' | 'internal';
+export type LiveStreamKind = 'video' | 'podcast';
 
 export const DEFAULT_LIVE_REACTIONS: string[] = ['❤️', '👍', '🔥', '👏', '😂', '😮'];
 
@@ -25,6 +26,7 @@ export interface LiveChatMessage {
 
 export interface LiveStreamRecord {
   id: string;
+  streamKind: LiveStreamKind;
   title: string;
   description: string;
   categoryId: string;
@@ -59,6 +61,7 @@ export interface LiveStreamRecord {
 
 export interface LiveStreamPublicDto {
   id: string;
+  streamKind: LiveStreamKind;
   title: string;
   description: string;
   categoryId: string;
@@ -300,7 +303,8 @@ export function openRecordingStream(
   const ext = rawExt === 'mp4' || (typeof rawMime === 'string' && rawMime.toLowerCase().includes('mp4'))
     ? 'mp4'
     : 'webm';
-  const cleanMime = ext === 'mp4' ? 'video/mp4' : 'video/webm';
+  const isAudioStream = record.streamKind === 'podcast' || (typeof rawMime === 'string' && rawMime.toLowerCase().startsWith('audio/'));
+  const cleanMime = ext === 'mp4' ? (isAudioStream ? 'audio/mp4' : 'video/mp4') : (isAudioStream ? 'audio/webm' : 'video/webm');
   const fileName = `${streamId}.${ext}`;
   const filePath = getSafeRecordingPath(fileName);
   if (!filePath) return null;
@@ -451,7 +455,7 @@ export function validatePreviewFrameDataUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.length > MAX_PREVIEW_BYTES) return null;
-  if (!/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return null;
+  if (!/^data:image\/(jpeg|jpg|webp|png);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return null;
   return trimmed;
 }
 
@@ -515,12 +519,13 @@ export function initLiveStreams(): void {
         }
         streamsMap.set(item.id, {
           ...item,
+          streamKind: item.streamKind === 'podcast' ? 'podcast' : 'video',
           showOnHome: item.showOnHome !== false,
           allowReactions: item.allowReactions !== false,
           allowedReactions: sanitizeAllowedReactions(item.allowedReactions),
           hasRecording: hasRec,
           recordingFileName: hasRec ? item.recordingFileName : null,
-          recordingMime: hasRec ? (item.recordingMime || 'video/webm') : null,
+          recordingMime: hasRec ? (item.recordingMime || (item.streamKind === 'podcast' ? 'audio/webm' : 'video/webm')) : null,
           recordingSizeBytes: hasRec ? recSize : 0,
           chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
           previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
@@ -587,6 +592,7 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
 
   return {
     id: record.id,
+    streamKind: record.streamKind === 'podcast' ? 'podcast' : 'video',
     title: record.title,
     description: record.description,
     categoryId: record.categoryId,
@@ -615,7 +621,7 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     broadcasterOnline,
     previewImageDataUrl: record.previewImageDataUrl,
     hasRecording: Boolean(record.hasRecording && record.recordingFileName),
-    recordingMime: record.hasRecording ? (record.recordingMime || 'video/webm') : null,
+    recordingMime: record.hasRecording ? (record.recordingMime || (record.streamKind === 'podcast' ? 'audio/webm' : 'video/webm')) : null,
     recordingSizeBytes: Number(record.recordingSizeBytes) || 0,
   };
 }
@@ -625,16 +631,20 @@ export function listStreams(options: {
   includeHiddenFromHome?: boolean;
   status?: 'live' | 'ended' | 'all';
   categoryId?: string;
+  kind?: LiveStreamKind | 'all';
 }): LiveStreamPublicDto[] {
   const statusFilter = options.status || 'all';
+  const kindFilter = options.kind || 'all';
   const catFilter = (options.categoryId || '').trim();
   const includeHidden = Boolean(options.includeHiddenFromHome);
   const out: LiveStreamPublicDto[] = [];
 
   for (const record of streamsMap.values()) {
+    const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
     if (!options.includeInternal && record.visibility === 'internal') continue;
     if (!includeHidden && record.showOnHome === false) continue;
     if (statusFilter !== 'all' && record.status !== statusFilter) continue;
+    if (kindFilter !== 'all' && recKind !== kindFilter) continue;
     if (catFilter && catFilter !== 'all' && record.categoryId !== catFilter) continue;
     out.push(toPublicLiveDto(record));
   }
@@ -651,6 +661,7 @@ export function listStreams(options: {
 }
 
 export function createLiveStream(input: {
+  streamKind?: LiveStreamKind;
   title: string;
   description?: string;
   categoryId: string;
@@ -667,10 +678,12 @@ export function createLiveStream(input: {
   allowedReactions?: string[];
   qualityPreset?: '720p' | '480p' | '360p';
   deviceType?: 'mobile' | 'desktop' | 'unknown';
+  previewImageDataUrl?: string | null;
 }): { record: LiveStreamRecord; dto: LiveStreamPublicDto; broadcasterKey: string } {
   const id = `live-${Date.now()}-${crypto.randomBytes(5).toString('hex')}`;
   const broadcasterKey = crypto.randomBytes(24).toString('hex');
   const nowIso = new Date().toISOString();
+  const streamKind: LiveStreamKind = input.streamKind === 'podcast' ? 'podcast' : 'video';
 
   const quality: '720p' | '480p' | '360p' =
     input.qualityPreset === '480p' || input.qualityPreset === '360p' ? input.qualityPreset : '720p';
@@ -679,11 +692,12 @@ export function createLiveStream(input: {
 
   const record: LiveStreamRecord = {
     id,
-    title: sanitizePlainText(input.title, 140) || 'پخش زنده',
+    streamKind,
+    title: sanitizePlainText(input.title, 140) || (streamKind === 'podcast' ? 'پخش زنده پادکست' : 'پخش زنده'),
     description: sanitizePlainText(input.description, 2000),
     categoryId: sanitizePlainText(input.categoryId, 120),
     categoryName: sanitizePlainText(input.categoryName, 140) || 'کانال عمومی',
-    categoryColor: sanitizePlainText(input.categoryColor, 32) || 'rose',
+    categoryColor: sanitizePlainText(input.categoryColor, 32) || (streamKind === 'podcast' ? 'violet' : 'rose'),
     visibility: input.visibility === 'internal' ? 'internal' : 'public',
     showOnHome: input.showOnHome !== false,
     status: 'live',
@@ -702,7 +716,7 @@ export function createLiveStream(input: {
     peakViewers: 0,
     totalViews: 0,
     likesCount: 0,
-    previewImageDataUrl: null,
+    previewImageDataUrl: validatePreviewFrameDataUrl(input.previewImageDataUrl),
     broadcasterKeyHash: hashBroadcasterKey(broadcasterKey),
     chatMessages: [],
   };

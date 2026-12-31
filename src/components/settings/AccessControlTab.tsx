@@ -213,6 +213,8 @@ export const AccessControlTab: React.FC<AccessControlTabProps> = ({
     if (p.canFeaturePodcastHome) items.push(isEn ? 'Podcast Featured' : 'ویژه پادکست');
     if (p.canViewPodcastReports) items.push(isEn ? 'Podcast Reports' : 'گزارش پادکست');
     if (p.canViewPodcastAnalytics) items.push(isEn ? 'Podcast Analytics' : 'آمار پادکست');
+    if (p.canGoLivePodcasts) items.push(isEn ? 'Podcast Live' : 'پخش زنده پادکست');
+    if (p.canManageLivePodcasts) items.push(isEn ? 'Manage Podcast Live' : 'مدیریت پخش زنده پادکست');
     return items;
   };
 

@@ -26,6 +26,8 @@ import {
   Sparkles,
   Headphones,
   BarChart3,
+  Radio,
+  Mic,
 } from 'lucide-react';
 import {
   AccessPolicy,
@@ -93,6 +95,8 @@ const DEFAULT_NEW_POLICY: AccessPolicy = {
   canFeaturePodcastHome: false,
   canViewPodcastReports: false,
   canViewPodcastAnalytics: false,
+  canGoLivePodcasts: false,
+  canManageLivePodcasts: false,
   podcastCategoryScope: 'all',
   allowedPodcastCategoryIds: [],
   canViewCommunications: false,
@@ -268,6 +272,14 @@ export const AccessPolicyModal: React.FC<AccessPolicyModalProps> = ({
           initialPolicy.canViewPodcastAnalytics !== undefined
             ? Boolean(initialPolicy.canViewPodcastAnalytics)
             : Boolean(initialPolicy.canViewPodcasts || initialPolicy.canManagePodcastSettings || initialPolicy.canManageGallerySettings),
+        canGoLivePodcasts:
+          initialPolicy.canGoLivePodcasts !== undefined
+            ? Boolean(initialPolicy.canGoLivePodcasts)
+            : Boolean(initialPolicy.canUploadPodcasts),
+        canManageLivePodcasts:
+          initialPolicy.canManageLivePodcasts !== undefined
+            ? Boolean(initialPolicy.canManageLivePodcasts)
+            : Boolean(initialPolicy.canManagePodcastSettings),
         podcastCategoryScope: initialPolicy.podcastCategoryScope === 'specific' ? 'specific' : 'all',
         allowedPodcastCategoryIds: Array.isArray(initialPolicy.allowedPodcastCategoryIds)
           ? initialPolicy.allowedPodcastCategoryIds
@@ -1129,6 +1141,44 @@ export const AccessPolicyModal: React.FC<AccessPolicyModalProps> = ({
                   onChange={(v) => setForm((p) => ({ ...p, canViewPodcastAnalytics: v }))}
                   isLightMode={isLightMode}
                   accent="sky"
+                />
+                <ToggleRow
+                  icon={Mic}
+                  title={isEn ? 'Start Live Podcast Broadcast (Scoped)' : 'شروع پخش زنده پادکست'}
+                  description={
+                    isEn
+                      ? 'Start live audio podcast broadcasts in allowed channels (respects channel scope and owned channels).'
+                      : 'امکان شروع پخش زنده صوتی پادکست در کانال‌های مجاز (بر اساس محدوده کانال‌ها و کانال‌های خود کاربر)'
+                  }
+                  checked={Boolean(form.canGoLivePodcasts)}
+                  onChange={(v) =>
+                    setForm((p) => ({
+                      ...p,
+                      canGoLivePodcasts: v,
+                      canViewPodcasts: v ? true : p.canViewPodcasts,
+                    }))
+                  }
+                  isLightMode={isLightMode}
+                  accent="indigo"
+                />
+                <ToggleRow
+                  icon={Radio}
+                  title={isEn ? 'Manage All Podcast Live Broadcasts' : 'مدیریت همه پخش‌های زنده پادکست'}
+                  description={
+                    isEn
+                      ? 'View, edit, end, delete, and moderate comments across ALL podcast live broadcasts (not just own sessions).'
+                      : 'مشاهده، ویرایش، پایان دادن، حذف و مدیریت کامنت‌های تمام پخش‌های زنده پادکست در همه کانال‌ها'
+                  }
+                  checked={Boolean(form.canManageLivePodcasts)}
+                  onChange={(v) =>
+                    setForm((p) => ({
+                      ...p,
+                      canManageLivePodcasts: v,
+                      canViewPodcasts: v ? true : p.canViewPodcasts,
+                    }))
+                  }
+                  isLightMode={isLightMode}
+                  accent="rose"
                 />
               </div>
 

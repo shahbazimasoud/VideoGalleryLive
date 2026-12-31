@@ -809,6 +809,8 @@ export const DEFAULT_ACCESS_POLICIES = [
     canFeaturePodcastHome: true,
     canViewPodcastReports: true,
     canViewPodcastAnalytics: true,
+    canGoLivePodcasts: true,
+    canManageLivePodcasts: true,
     podcastCategoryScope: 'all',
     allowedPodcastCategoryIds: [],
     // Real Mounted Panel Modules
@@ -859,6 +861,8 @@ export const DEFAULT_ACCESS_POLICIES = [
     canFeaturePodcastHome: false,
     canViewPodcastReports: false,
     canViewPodcastAnalytics: false,
+    canGoLivePodcasts: true,
+    canManageLivePodcasts: false,
     podcastCategoryScope: 'specific',
     allowedPodcastCategoryIds: ['pcat-culture'],
     // Real Mounted Panel Modules
@@ -909,6 +913,8 @@ export const DEFAULT_ACCESS_POLICIES = [
     canFeaturePodcastHome: false,
     canViewPodcastReports: false,
     canViewPodcastAnalytics: false,
+    canGoLivePodcasts: false,
+    canManageLivePodcasts: false,
     podcastCategoryScope: 'all',
     allowedPodcastCategoryIds: [],
     // Real Mounted Panel Modules
@@ -1569,6 +1575,8 @@ export function loadFallbackStore(): FallbackStore {
           canFeaturePodcastHome: p.canFeaturePodcastHome ?? true,
           canViewPodcastReports: p.canViewPodcastReports ?? true,
           canViewPodcastAnalytics: p.canViewPodcastAnalytics ?? true,
+          canGoLivePodcasts: p.canGoLivePodcasts ?? true,
+          canManageLivePodcasts: p.canManageLivePodcasts ?? true,
           podcastCategoryScope: p.podcastCategoryScope || 'all',
         };
       }

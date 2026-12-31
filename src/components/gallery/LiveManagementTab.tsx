@@ -23,6 +23,7 @@ import {
   EyeOff,
   Smile,
   Film,
+  Headphones,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
@@ -49,6 +50,7 @@ import { ReactionPicker } from './LiveReactions';
 import { AppToastMessage } from '../common/AppToast';
 
 interface LiveManagementTabProps {
+  kind?: 'video' | 'podcast';
   isLightMode: boolean;
   isRtl: boolean;
   isEn: boolean;
@@ -60,6 +62,7 @@ interface LiveManagementTabProps {
 }
 
 export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
+  kind = 'video',
   isLightMode,
   isRtl,
   isEn,
@@ -69,6 +72,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   onNotify,
   onStatsChange,
 }) => {
+  const isPodcast = kind === 'podcast';
   const [streams, setStreams] = useState<LiveStreamDto[]>([]);
   const [stats, setStats] = useState<LiveManageStats>({
     total: 0,
@@ -136,7 +140,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     const seq = ++reqSeqRef.current;
     setLoading(true);
     try {
-      const data = await fetchManageLiveStreams({ status: 'all' });
+      const data = await fetchManageLiveStreams({ status: 'all', kind });
       if (seq !== reqSeqRef.current) return;
       setStreams(data.streams || []);
       setStats(data.stats);
@@ -153,7 +157,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         setLoading(false);
       }
     }
-  }, [isEn]);
+  }, [isEn, kind]);
 
   useEffect(() => {
     void loadStreams();
@@ -479,7 +483,9 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     {
       id: 'view',
       label: stream.status === 'live'
-        ? isEn ? 'Watch Live' : 'تماشای پخش زنده'
+        ? isPodcast
+          ? isEn ? 'Listen Live' : 'شنیدن پخش زنده'
+          : isEn ? 'Watch Live' : 'تماشای پخش زنده'
         : isEn ? 'View Details' : 'مشاهده جزئیات',
       icon: Play,
       onClick: () => setViewingStream(stream),
@@ -559,9 +565,17 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1">
             <h2 className="text-sm sm:text-base font-bold flex items-center gap-2">
-              <Radio className={`w-4 h-4 text-rose-500 ${stats.liveCount > 0 ? 'animate-pulse' : ''}`} />
+              {isPodcast ? (
+                <Headphones className={`w-4 h-4 text-violet-500 ${stats.liveCount > 0 ? 'animate-pulse' : ''}`} />
+              ) : (
+                <Radio className={`w-4 h-4 text-rose-500 ${stats.liveCount > 0 ? 'animate-pulse' : ''}`} />
+              )}
               <span>
-                {canManageAll
+                {isPodcast
+                  ? canManageAll
+                    ? isEn ? 'All Podcast Live Broadcasts' : 'مدیریت تمام پخش‌های زنده پادکست'
+                    : isEn ? 'My Podcast Live Broadcasts' : 'پخش‌های زنده پادکست من'
+                  : canManageAll
                   ? isEn
                     ? 'All Live Broadcasts'
                     : 'مدیریت تمام پخش‌های زنده'
@@ -571,7 +585,15 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               </span>
             </h2>
             <p className={`text-xs ${mutedCls}`}>
-              {canManageAll
+              {isPodcast
+                ? canManageAll
+                  ? isEn
+                    ? 'View, edit, end active audio streams, moderate comments, or delete recent podcast live broadcasts across all channels.'
+                    : 'مشاهده، ویرایش، پایان دادن به استریم صوتی فعال، مدیریت کامنت‌ها و حذف پخش‌های زنده پادکست در تمام کانال‌ها.'
+                  : isEn
+                  ? 'Manage, edit, end, or remove your own active and recent podcast live broadcasts.'
+                  : 'پخش‌های زنده صوتی فعال و اخیر خود را مشاهده، ویرایش، متوقف یا حذف کنید.'
+                : canManageAll
                 ? isEn
                   ? 'View, edit, end active streams, or delete recent live broadcasts across all channels.'
                   : 'مشاهده، ویرایش، پایان دادن به استریم فعال و حذف پخش‌های زنده اخیر در تمام کانال‌ها.'
@@ -597,10 +619,12 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenGoLive}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white cursor-pointer transition shadow-sm"
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer transition shadow-sm ${
+                  isPodcast ? 'bg-violet-600 hover:bg-violet-500' : 'bg-rose-600 hover:bg-rose-500'
+                }`}
               >
-                <Radio className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Go Live' : 'شروع پخش زنده'}</span>
+                {isPodcast ? <Headphones className="w-3.5 h-3.5" /> : <Radio className="w-3.5 h-3.5" />}
+                <span>{isPodcast ? (isEn ? 'Go Live (Podcast)' : 'شروع پخش زنده پادکست') : isEn ? 'Go Live' : 'شروع پخش زنده'}</span>
               </button>
             )}
           </div>
@@ -794,17 +818,25 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       <div className={`rounded-2xl border overflow-hidden ${surfaceCls}`}>
         {loading && streams.length === 0 ? (
           <div className="py-16 flex flex-col items-center justify-center gap-2.5">
-            <Loader2 className="w-7 h-7 animate-spin text-rose-500" />
+            <Loader2 className={`w-7 h-7 animate-spin ${isPodcast ? 'text-violet-500' : 'text-rose-500'}`} />
             <span className={`text-xs ${mutedCls}`}>
-              {isEn ? 'Loading live broadcasts...' : 'در حال دریافت پخش‌های زنده...'}
+              {isPodcast
+                ? isEn ? 'Loading live podcasts...' : 'در حال دریافت پخش‌های زنده پادکست...'
+                : isEn ? 'Loading live broadcasts...' : 'در حال دریافت پخش‌های زنده...'}
             </span>
           </div>
         ) : filteredStreams.length === 0 ? (
           <div className="py-16 px-4 text-center space-y-2.5">
-            <Radio className={`w-9 h-9 mx-auto ${mutedCls}`} />
+            {isPodcast ? (
+              <Headphones className={`w-9 h-9 mx-auto ${mutedCls}`} />
+            ) : (
+              <Radio className={`w-9 h-9 mx-auto ${mutedCls}`} />
+            )}
             <div className="text-sm font-bold">
               {streams.length === 0
-                ? isEn
+                ? isPodcast
+                  ? isEn ? 'No live podcasts yet' : 'هنوز پخش زنده پادکستی ثبت نشده است'
+                  : isEn
                   ? 'No live broadcasts yet'
                   : 'هنوز پخش زنده‌ای ثبت نشده است'
                 : isEn
@@ -815,10 +847,18 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenGoLive}
-                className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer"
+                className={`mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer ${
+                  isPodcast
+                    ? 'bg-violet-600 hover:bg-violet-500'
+                    : 'bg-rose-600 hover:bg-rose-500'
+                }`}
               >
-                <Radio className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Start Your First Live Stream' : 'شروع اولین پخش زنده'}</span>
+                {isPodcast ? <Headphones className="w-3.5 h-3.5" /> : <Radio className="w-3.5 h-3.5" />}
+                <span>
+                  {isPodcast
+                    ? isEn ? 'Start Your First Live Podcast' : 'شروع اولین پخش زنده پادکست'
+                    : isEn ? 'Start Your First Live Stream' : 'شروع اولین پخش زنده'}
+                </span>
               </button>
             )}
           </div>
@@ -894,8 +934,16 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-rose-900 to-zinc-950">
-                                <Radio className="w-4 h-4 text-rose-400" />
+                              <div
+                                className={`w-full h-full flex items-center justify-center bg-gradient-to-br ${
+                                  isPodcast ? 'from-violet-900 to-zinc-950' : 'from-rose-900 to-zinc-950'
+                                }`}
+                              >
+                                {isPodcast ? (
+                                  <Headphones className="w-4 h-4 text-violet-300" />
+                                ) : (
+                                  <Radio className="w-4 h-4 text-rose-400" />
+                                )}
                               </div>
                             )}
                             <span className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
@@ -968,7 +1016,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
 
                       <td className="py-3 px-3 whitespace-nowrap">
                         {isLive ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-white text-[10px] font-bold ${
+                              isPodcast ? 'bg-violet-600' : 'bg-rose-600'
+                            }`}
+                          >
                             <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                             <span>{isEn ? 'LIVE' : 'زنده'}</span>
                           </span>
@@ -989,7 +1041,14 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                             <Clock className="w-3 h-3 text-blue-500" />
                             {formatLiveDuration(stream.durationSeconds)}
                           </span>
-                          <span className="inline-flex items-center gap-1" title={isEn ? 'Peak viewers' : 'اوج بیننده'}>
+                          <span
+                            className="inline-flex items-center gap-1"
+                            title={
+                              isPodcast
+                                ? isEn ? 'Peak listeners' : 'اوج شنونده'
+                                : isEn ? 'Peak viewers' : 'اوج بیننده'
+                            }
+                          >
                             <Users className="w-3 h-3 text-emerald-500" />
                             {isLive ? stream.viewerCount : stream.peakViewers}
                           </span>
