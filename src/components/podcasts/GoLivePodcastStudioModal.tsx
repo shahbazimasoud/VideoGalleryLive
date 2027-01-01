@@ -83,13 +83,25 @@ interface GoLivePodcastStudioModalProps {
 
 type StudioStage = 'setup' | 'starting' | 'live' | 'ended';
 
-function compressCoverImageToJpeg(file: File): Promise<string> {
+function compressCoverImageToJpeg(file: File, isEn = false): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.type)) {
-      return reject(new Error('فقط تصاویر JPG، PNG یا WebP مجاز است.'));
+      return reject(
+        new Error(
+          isEn
+            ? 'Only JPG, PNG, or WebP images are allowed.'
+            : 'فقط تصاویر JPG، PNG یا WebP مجاز است.'
+        )
+      );
     }
     if (file.size > 6 * 1024 * 1024) {
-      return reject(new Error('حجم تصویر باید کمتر از ۶ مگابایت باشد.'));
+      return reject(
+        new Error(
+          isEn
+            ? 'Image size must be under 6 MB.'
+            : 'حجم تصویر باید کمتر از ۶ مگابایت باشد.'
+        )
+      );
     }
     const reader = new FileReader();
     reader.onload = () => {
@@ -107,7 +119,13 @@ function compressCoverImageToJpeg(file: File): Promise<string> {
           canvas.width = width;
           canvas.height = height;
           const ctx = canvas.getContext('2d');
-          if (!ctx) return reject(new Error('امکان پردازش تصویر وجود ندارد.'));
+          if (!ctx) {
+            return reject(
+              new Error(
+                isEn ? 'Unable to process image.' : 'امکان پردازش تصویر وجود ندارد.'
+              )
+            );
+          }
           ctx.drawImage(img, 0, 0, width, height);
           let quality = 0.82;
           let out = canvas.toDataURL('image/jpeg', quality);
@@ -116,17 +134,41 @@ function compressCoverImageToJpeg(file: File): Promise<string> {
             out = canvas.toDataURL('image/jpeg', quality);
           }
           if (out.length > 255_000) {
-            return reject(new Error('تصویر پس از فشرده‌سازی هنوز بزرگ است.'));
+            return reject(
+              new Error(
+                isEn
+                  ? 'Image is still too large after compression.'
+                  : 'تصویر پس از فشرده‌سازی هنوز بزرگ است.'
+              )
+            );
           }
           resolve(out);
         } catch {
-          reject(new Error('خطا در آماده‌سازی تصویر کاور.'));
+          reject(
+            new Error(
+              isEn
+                ? 'Failed to process cover image.'
+                : 'خطا در آماده‌سازی تصویر کاور.'
+            )
+          );
         }
       };
-      img.onerror = () => reject(new Error('تصویر انتخاب‌شده نامعتبر است.'));
+      img.onerror = () =>
+        reject(
+          new Error(
+            isEn
+              ? 'Selected image file is invalid.'
+              : 'تصویر انتخاب‌شده نامعتبر است.'
+          )
+        );
       img.src = String(reader.result || '');
     };
-    reader.onerror = () => reject(new Error('خطا در خواندن فایل تصویر.'));
+    reader.onerror = () =>
+      reject(
+        new Error(
+          isEn ? 'Failed to read image file.' : 'خطا در خواندن فایل تصویر.'
+        )
+      );
     reader.readAsDataURL(file);
   });
 }
@@ -269,6 +311,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [allowedReactions, setAllowedReactions] = useState<string[]>([...DEFAULT_LIVE_REACTIONS]);
   const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null);
   const [coverError, setCoverError] = useState<string | null>(null);
+  const [isCoverDragging, setIsCoverDragging] = useState(false);
 
   // Devices & Audio
   const [microphones, setMicrophones] = useState<MediaDeviceOption[]>([]);
@@ -733,20 +776,41 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     }
   };
 
-  const handlePickCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+  const processCoverFile = async (file: File | null | undefined) => {
     if (!file) return;
     setCoverError(null);
     try {
-      const dataUrl = await compressCoverImageToJpeg(file);
+      const dataUrl = await compressCoverImageToJpeg(file, isEn);
       setCoverDataUrl(dataUrl);
       if (stage === 'live' && wsRef.current?.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'broadcaster:frame', dataUrl }));
       }
     } catch (err: any) {
-      setCoverError(err?.message || (isEn ? 'Failed to process cover.' : 'خطا در آماده‌سازی تصویر کاور.'));
+      setCoverError(
+        err?.message ||
+          (isEn ? 'Failed to process cover.' : 'خطا در آماده‌سازی تصویر کاور.')
+      );
     }
+  };
+
+  const handlePickCover = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    await processCoverFile(file);
+  };
+
+  const handleCoverDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsCoverDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    await processCoverFile(file);
+  };
+
+  const handleRemoveCover = () => {
+    setCoverDataUrl(null);
+    setCoverError(null);
+    if (coverInputRef.current) coverInputRef.current.value = '';
   };
 
   const startAudioRecorder = useCallback((ms: MediaStream, ws: WebSocket) => {
@@ -1362,7 +1426,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                       {coverDataUrl && (
                         <button
                           type="button"
-                          onClick={() => setCoverDataUrl(null)}
+                          onClick={handleRemoveCover}
                           className="w-8 h-8 rounded-full bg-black/50 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer transition"
                           title={isEn ? 'Remove cover' : 'حذف کاور'}
                         >
@@ -1379,8 +1443,6 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                     </div>
                   </div>
                 </div>
-
-                {coverError && <div className="text-[11px] text-rose-500">{coverError}</div>}
                 {mediaError && (
                   <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 text-xs flex items-start justify-between gap-2">
                     <span>{mediaError}</span>
@@ -1487,6 +1549,137 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                       </button>
                     </div>
                   </div>
+                </div>
+
+                {/* Cover Art Upload */}
+                <div className="space-y-1.5">
+                  <label className={`text-xs font-semibold block ${mutedText}`}>
+                    {isEn ? 'Broadcast Cover Art (Optional)' : 'تصویر کاور پخش زنده پادکست (اختیاری)'}
+                  </label>
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => coverInputRef.current?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        coverInputRef.current?.click();
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (!isCoverDragging) setIsCoverDragging(true);
+                    }}
+                    onDragEnter={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsCoverDragging(true);
+                    }}
+                    onDragLeave={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsCoverDragging(false);
+                    }}
+                    onDrop={(e) => void handleCoverDrop(e)}
+                    className={`group rounded-2xl border-2 border-dashed p-3 flex flex-wrap sm:flex-nowrap items-center gap-3 cursor-pointer transition ${
+                      isCoverDragging
+                        ? 'border-violet-500 bg-violet-500/10'
+                        : isLightMode
+                        ? 'border-slate-300 bg-slate-50/80 hover:border-violet-400 hover:bg-violet-50/50'
+                        : 'border-white/15 bg-white/[0.02] hover:border-violet-500/60 hover:bg-violet-500/5'
+                    }`}
+                  >
+                    <div
+                      className={`w-16 h-16 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center ${
+                        isLightMode
+                          ? 'border-slate-200 bg-white text-slate-400'
+                          : 'border-white/10 bg-slate-900/70 text-zinc-400'
+                      }`}
+                    >
+                      {coverDataUrl ? (
+                        <img
+                          src={coverDataUrl}
+                          alt={isEn ? 'Broadcast cover preview' : 'پیش‌نمایش کاور پخش زنده'}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImagePlus className="w-6 h-6 text-violet-500/80 group-hover:scale-105 transition" />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p
+                        className={`text-xs font-bold truncate ${
+                          isLightMode ? 'text-slate-800' : 'text-zinc-100'
+                        }`}
+                      >
+                        {coverDataUrl
+                          ? isEn
+                            ? 'Cover image selected'
+                            : 'تصویر کاور انتخاب شده است'
+                          : isCoverDragging
+                          ? isEn
+                            ? 'Drop image here'
+                            : 'تصویر را اینجا رها کنید'
+                          : isEn
+                          ? 'Click to upload or drag & drop cover art'
+                          : 'برای انتخاب کاور کلیک کنید یا تصویر را اینجا بکشید'}
+                      </p>
+                      <p className={`text-[11px] ${mutedText}`}>
+                        {isEn
+                          ? 'JPG, PNG or WebP — max 6 MB (square recommended)'
+                          : 'فرمت JPG، PNG یا WebP — حداکثر ۶ مگابایت (نسبت مربعی پیشنهادی)'}
+                      </p>
+                    </div>
+
+                    <div
+                      className="flex items-center gap-1.5 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => coverInputRef.current?.click()}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition ${
+                          isLightMode
+                            ? 'bg-violet-600 hover:bg-violet-700 text-white'
+                            : 'bg-violet-600/90 hover:bg-violet-500 text-white'
+                        }`}
+                      >
+                        <UploadCloud className="w-3.5 h-3.5" />
+                        <span>
+                          {coverDataUrl
+                            ? isEn
+                              ? 'Change'
+                              : 'تغییر'
+                            : isEn
+                            ? 'Upload'
+                            : 'انتخاب'}
+                        </span>
+                      </button>
+                      {coverDataUrl && (
+                        <button
+                          type="button"
+                          onClick={handleRemoveCover}
+                          className={`inline-flex items-center justify-center w-8 h-8 rounded-xl border cursor-pointer transition ${
+                            isLightMode
+                              ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                              : 'border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'
+                          }`}
+                          title={isEn ? 'Remove cover' : 'حذف کاور'}
+                          aria-label={isEn ? 'Remove cover' : 'حذف کاور'}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {coverError && (
+                    <div className="text-[11px] font-medium text-rose-500 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{coverError}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">

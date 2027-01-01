@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.41.0';
+export const APP_VERSION = '1.42.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.42.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'افزودن بخش انتخاب کاور در فرم استودیوی پخش زنده پادکست',
+    title_en: 'Add Cover Art Upload Field to Live Podcast Studio Form',
+    changes: [
+      'افزودن بخش اختصاصی انتخاب و آپلود تصویر کاور در کنار فیلدهای عنوان پخش زنده و کانال پادکست در مودال استودیوی پخش زنده پادکست',
+      'پشتیبانی از انتخاب فایل با کلیک و کشیدن و رها کردن (Drag & Drop) به همراه پیش‌نمایش تصویر و دکمه‌های تغییر و حذف کاور',
+      'هماهنگ‌سازی دوزبانه پیام‌های خطای پردازش و اعتبارسنجی کاور در دو حالت فارسی و انگلیسی',
+    ],
+    changes_en: [
+      'Added a dedicated Broadcast Cover Art upload field right below the live podcast title and podcast channel inputs in the Live Podcast Studio modal',
+      'Supported both click-to-upload and drag-and-drop with live thumbnail preview, change, and remove controls',
+      'Localized cover image validation and processing error messages across both English and Persian modes',
+    ],
+  },
   {
     version: '1.41.0',
     releaseDate: '2027-01-01',
