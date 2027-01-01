@@ -4208,7 +4208,12 @@ input[type="range"].vg-volume-slider:focus-visible::-moz-range-thumb {
 }
 
 .podcast-stage-ui .text-white,
+.live-player-ui .text-white,
 .theme-light .podcast-stage-ui .text-white,
-.theme-light .podcast-stage-ui .text-white span {
+.theme-light .podcast-stage-ui .text-white span,
+.theme-light .podcast-stage-ui h3.text-white,
+.theme-light .live-player-ui .text-white,
+.theme-light .live-player-ui .text-white span,
+.theme-light .live-player-ui h3.text-white {
   color: #ffffff !important;
 }

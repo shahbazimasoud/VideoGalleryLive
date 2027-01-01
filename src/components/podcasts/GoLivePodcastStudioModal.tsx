@@ -1289,7 +1289,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               {/* Left: Studio Audio Preview + Cover */}
               <div className="lg:col-span-5 space-y-4">
-                <div className="relative rounded-2xl overflow-hidden border border-violet-500/30 bg-gradient-to-br from-violet-950 via-[#151226] to-slate-950 p-6 flex flex-col items-center justify-center text-white min-h-[270px]">
+                <div className="podcast-stage-ui relative rounded-2xl overflow-hidden border border-violet-500/30 bg-gradient-to-br from-violet-950 via-[#151226] to-slate-950 p-6 flex flex-col items-center justify-center text-white min-h-[270px]">
                   {coverDataUrl && (
                     <img
                       src={coverDataUrl}
@@ -1605,7 +1605,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* On-Air Audio Studio */}
               <div className="lg:col-span-7 space-y-3">
-                <div className="relative rounded-2xl overflow-hidden border border-violet-500/40 bg-gradient-to-br from-violet-950 via-[#151226] to-slate-950 p-6 sm:p-8 text-white min-h-[290px] flex flex-col items-center justify-center">
+                <div className="podcast-stage-ui relative rounded-2xl overflow-hidden border border-violet-500/40 bg-gradient-to-br from-violet-950 via-[#151226] to-slate-950 p-6 sm:p-8 text-white min-h-[290px] flex flex-col items-center justify-center">
                   {coverDataUrl && (
                     <img
                       src={coverDataUrl}
@@ -1615,29 +1615,29 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                   )}
                   <FloatingReactionsOverlay items={floatingReactions} />
 
-                  <div className="absolute top-3 start-3 flex items-center gap-2 z-10">
+                  <div className="absolute top-3 start-3 flex items-center gap-2 z-10 text-white">
                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-600 text-white text-[10px] font-bold shadow">
                       <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                      <span>{isEn ? 'ON AIR' : 'پخش زنده صوتی'}</span>
+                      <span className="text-white">{isEn ? 'ON AIR' : 'پخش زنده صوتی'}</span>
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 text-xs font-semibold tabular-nums backdrop-blur-sm">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 text-white text-xs font-semibold tabular-nums backdrop-blur-sm">
                       <Circle className="w-2.5 h-2.5 text-rose-400 fill-current animate-pulse" />
-                      <span>{formatLiveDuration(elapsedSeconds)}</span>
+                      <span className="text-white">{formatLiveDuration(elapsedSeconds)}</span>
                     </span>
                   </div>
 
-                  <div className="absolute top-3 end-3 flex items-center gap-2 z-10 text-xs tabular-nums">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm">
+                  <div className="absolute top-3 end-3 flex items-center gap-2 z-10 text-xs tabular-nums text-white">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 text-white backdrop-blur-sm">
                       <Users className="w-3.5 h-3.5 text-violet-300" />
-                      <span>{viewerCount}</span>
+                      <span className="text-white">{viewerCount}</span>
                     </span>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-sm">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 text-white backdrop-blur-sm">
                       <Heart className="w-3.5 h-3.5 text-rose-400" />
-                      <span>{likesCount}</span>
+                      <span className="text-white">{likesCount}</span>
                     </span>
                   </div>
 
-                  <div className="relative z-10 flex flex-col items-center gap-4 text-center w-full mt-6">
+                  <div className="relative z-10 flex flex-col items-center gap-4 text-center w-full mt-6 text-white">
                     <div className="relative">
                       {!micMuted && (
                         <span className="absolute inset-0 rounded-full bg-violet-500/35 animate-ping" />
@@ -1653,9 +1653,9 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                       </div>
                     </div>
 
-                    <div className="space-y-1 max-w-md">
-                      <h3 className="text-base sm:text-lg font-extrabold line-clamp-1">{activeStream.title}</h3>
-                      <p className="text-xs text-violet-200/80">{activeStream.categoryName}</p>
+                    <div className="space-y-1 max-w-md text-white">
+                      <h3 className="text-base sm:text-lg font-extrabold line-clamp-1 text-white">{activeStream.title}</h3>
+                      <p className="text-xs text-violet-200/90">{activeStream.categoryName}</p>
                     </div>
 
                     <div className="flex items-end justify-center gap-1 h-12 w-full max-w-[300px]" dir="ltr">

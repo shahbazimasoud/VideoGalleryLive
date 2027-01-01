@@ -10,9 +10,24 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.40.0';
+export const APP_VERSION = '1.40.1';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.40.1',
+    releaseDate: '2027-01-01',
+    type: 'patch',
+    title: 'اصلاح رنگ سفید متون روی پس‌زمینه تیره پخش زنده در تم روشن',
+    title_en: 'Fix White Text Contrast on Dark Live Overlays in Light Mode',
+    changes: [
+      'افزودن کلاس محافظ تم روشن (podcast-stage-ui و live-player-ui) و رنگ سفید صریح به تعداد شنوندگان، تعداد لایک‌ها، زمان پخش، عنوان لایو و دکمه‌های روی صحنه تیره استودیوی زنده پادکست',
+      'حفاظت از رنگ سفید شمارش معکوس و تاریخ شروع روی پس‌زمینه تیره کارت‌های «به‌زودی» در تم روشن',
+    ],
+    changes_en: [
+      'Applied dark-stage light-mode protection classes (podcast-stage-ui / live-player-ui) and explicit white text styling to listener count, likes count, elapsed duration, broadcast title, and overlay controls in the live podcast studio',
+      'Preserved crisp white countdown and schedule text on dark Coming Soon live card overlays in light mode',
+    ],
+  },
   {
     version: '1.40.0',
     releaseDate: '2027-01-01',

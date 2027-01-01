@@ -425,8 +425,8 @@ export const LiveBroadcastsSection: React.FC<LiveBroadcastsSectionProps> = ({
         <div
           className={`relative w-full overflow-hidden flex flex-col items-center justify-center ${
             isPod
-              ? 'py-6 px-4 bg-gradient-to-br from-[#231545] via-[#17112b] to-[#0b0d18]'
-              : 'aspect-video bg-gradient-to-br from-amber-950/90 via-zinc-950 to-slate-950'
+              ? 'podcast-stage-ui py-6 px-4 bg-gradient-to-br from-[#231545] via-[#17112b] to-[#0b0d18]'
+              : 'live-player-ui aspect-video bg-gradient-to-br from-amber-950/90 via-zinc-950 to-slate-950'
           }`}
         >
           {stream.previewImageDataUrl && (
