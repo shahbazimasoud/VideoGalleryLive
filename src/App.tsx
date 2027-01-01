@@ -656,7 +656,6 @@ function MainShell() {
               <GalleryManagementView
                 isLightMode={isLightMode}
                 onOpenPublicGallery={() => navigateRoute('gallery')}
-                onNavigateToRbac={isSuperAdmin ? () => setActiveTab('settings-rbac') : undefined}
                 onNavigateToVideoSettings={
                   isTabAllowed('video-settings', effectivePolicy, user)
                     ? () => setActiveTab('video-settings')

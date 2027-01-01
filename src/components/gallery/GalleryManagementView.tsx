@@ -6,7 +6,6 @@ import {
   FolderPlus,
   FolderOpen,
   HardDrive,
-  ShieldCheck,
   Search,
   Play,
   Pencil,
@@ -66,13 +65,12 @@ import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmMo
 import { ActionMenuPortal, ActionMenuItem } from '../common/ActionMenuPortal';
 import { AppToast, AppToastMessage } from '../common/AppToast';
 
-export type GalleryAdminSubTab = 'videos' | 'categories' | 'live' | 'access';
+export type GalleryAdminSubTab = 'videos' | 'categories' | 'live';
 
 interface GalleryManagementViewProps {
   isLightMode: boolean;
   initialSubTab?: GalleryAdminSubTab;
   onOpenPublicGallery?: () => void;
-  onNavigateToRbac?: () => void;
   onNavigateToVideoSettings?: () => void;
 }
 
@@ -89,7 +87,6 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
   isLightMode,
   initialSubTab = 'videos',
   onOpenPublicGallery,
-  onNavigateToRbac,
   onNavigateToVideoSettings,
 }) => {
   const { isRtl, isEn } = useLanguage();
@@ -1070,23 +1067,6 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
                 <span className={`relative inline-flex rounded-full h-2 w-2 ${activeTab === 'live' ? 'bg-white' : 'bg-rose-500'}`} />
               </span>
             )}
-          </button>
-        )}
-
-        {(permissions?.isSuperAdmin || permissions?.canManageSettings) && (
-          <button
-            type="button"
-            onClick={() => setActiveTab('access')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium transition cursor-pointer whitespace-nowrap shrink-0 ${
-              activeTab === 'access'
-                ? 'bg-blue-600 text-white'
-                : isLightMode
-                ? 'text-slate-600 hover:bg-slate-100'
-                : 'text-slate-300 hover:bg-white/5'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>{isEn ? 'Access & RBAC' : 'دسترسی‌ها (RBAC)'}</span>
           </button>
         )}
       </div>
@@ -2077,62 +2057,6 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* ================= TAB: ACCESS & RBAC ================= */}
-      {activeTab === 'access' && (permissions?.isSuperAdmin || permissions?.canManageSettings) && (
-        <div className={`rounded-2xl border p-6 space-y-5 ${surfaceCls}`}>
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold">{isEn ? 'Unit Access & RBAC Overview' : 'خلاصه دسترسی واحدها و سیاست‌های RBAC'}</h2>
-              <p className={`text-xs mt-1 ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                {isEn
-                  ? 'Combine global RBAC policies with per-category group ownership so units like HR manage only their own videos.'
-                  : 'ترکیب سیاست‌های RBAC پنل و تخصیص مستقیم گروه در هر دسته‌بندی تضمین می‌کند هر واحد فقط ویدیوهای خود را مدیریت کند.'}
-              </p>
-            </div>
-            {onNavigateToRbac && (
-              <button
-                type="button"
-                onClick={onNavigateToRbac}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {isEn ? 'Open RBAC Settings' : 'مدیریت کامل سیاست‌های RBAC'}
-              </button>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className={isLightMode ? 'bg-slate-50 text-slate-600' : 'bg-white/[0.03] text-slate-400'}>
-                <tr>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Policy' : 'سیاست / نقش'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'View' : 'مشاهده'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Upload' : 'آپلود'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Edit' : 'ویرایش'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Delete' : 'حذف'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Categories' : 'دسته‌بندی‌ها'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Settings' : 'تنظیمات'}</th>
-                  <th className="text-start font-semibold px-4 py-2.5">{isEn ? 'Home Feature' : 'ویژه اصلی'}</th>
-                </tr>
-              </thead>
-              <tbody className={`divide-y ${isLightMode ? 'divide-slate-100' : 'divide-white/5'}`}>
-                {(subjects?.policies || []).map((p: any) => (
-                  <tr key={p.id}>
-                    <td className="px-4 py-2.5 font-medium">{p.name}</td>
-                    <td className="px-4 py-2.5">{p.canViewVideoGallery ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{p.canUploadVideos ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{p.canEditVideos ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{p.canDeleteVideos ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{p.canManageGalleryCategories ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{p.canManageGallerySettings ? '✓' : '—'}</td>
-                    <td className="px-4 py-2.5">{p.canFeatureGalleryHome ? '✓' : '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </div>
       )}

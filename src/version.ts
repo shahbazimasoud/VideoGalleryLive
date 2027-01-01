@@ -10,9 +10,24 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.43.0';
+export const APP_VERSION = '1.43.1';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.43.1',
+    releaseDate: '2027-01-01',
+    type: 'patch',
+    title: 'حذف تب دسترسی‌ها (RBAC) از صفحه مدیریت گالری ویدیوها',
+    title_en: 'Remove Access & RBAC Tab from Video Gallery Management',
+    changes: [
+      'حذف تب «دسترسی‌ها (RBAC)» و بخش خلاصه سیاست‌های آن از صفحه مدیریت گالری ویدیوها جهت یکسان‌سازی با صفحه مدیریت پادکست‌ها',
+      'پاک‌سازی پراپ بلااستفاده اتصال به تنظیمات RBAC در App.tsx و تایپ‌های مربوطه',
+    ],
+    changes_en: [
+      'Removed the "Access & RBAC" tab and policy overview section from the Video Gallery management page to match the Podcast management layout',
+      'Cleaned up the unused onNavigateToRbac prop in App.tsx and updated related sub-tab types',
+    ],
+  },
   {
     version: '1.43.0',
     releaseDate: '2027-01-01',
