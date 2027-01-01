@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.40.1';
+export const APP_VERSION = '1.41.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.41.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'بازطراحی کامل صفحه پایان پخش زنده پادکست',
+    title_en: 'Complete Redesign of the Ended Live Podcast Wrap-Up Studio',
+    changes: [
+      'بازطراحی کامل نمای پایان پخش زنده پادکست با چیدمان دوستونه حرفه‌ای: پخش‌کننده دایره‌ای بازپخش (یا پوستر جمع‌بندی) در یک سمت و خلاصه برنامه، آمار و عملیات در سمت دیگر',
+      'بازآرایی کارت‌های آمار کلیدی (مدت پخش، اوج شنونده، تعداد لایک و پیام‌های چت) با کنتراست بالا در هر دو تم روشن و تیره',
+      'ایجاد کارت اختصاصی انتشار یک‌کلیکه به عنوان اپیزود MP3 و بخش مجزای دانلود فایل صوتی با فرمت‌های مختلف و فایل اصلی ضبط‌شده',
+      'افزودن نشان وضعیت پایان‌یافته و زیرعنوان مرتبط در هدر مودال پس از اتمام پخش زنده',
+    ],
+    changes_en: [
+      'Redesigned the ended live podcast screen into a spacious two-column wrap-up studio pairing the circular replay player (or cover summary stage) with a structured summary and action column',
+      'Upgraded KPI metric cards (duration, peak listeners, likes, and chat messages) with balanced contrast across both light and dark themes',
+      'Added a dedicated one-click Publish to Podcast Archive card and a grouped audio download section supporting format conversion and original recording downloads',
+      'Updated the studio header with a clean Wrapped status badge and wrap-up subtitle after broadcast end',
+    ],
+  },
   {
     version: '1.40.1',
     releaseDate: '2027-01-01',
