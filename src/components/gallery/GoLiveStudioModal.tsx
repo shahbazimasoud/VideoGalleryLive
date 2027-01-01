@@ -61,6 +61,7 @@ import {
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
 import { FloatingReactionItem, FloatingReactionsOverlay, ReactionPicker } from './LiveReactions';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface GoLiveStudioModalProps {
   open: boolean;
@@ -1483,6 +1484,8 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     onClose();
   };
 
+  useScrollLock(open);
+
   if (!open) return null;
 
   const panelBg = isLightMode
@@ -1497,7 +1500,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-[10600] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+      className="fixed inset-0 z-[10600] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto overscroll-contain"
     >
       <div
         className={`w-full max-w-5xl rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[94vh] ${panelBg}`}
@@ -1617,7 +1620,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
           {stage === 'ended' ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
               {/* Left Column: Video Replay Showcase Stage */}
@@ -2321,7 +2324,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     </span>
                     <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
                   </div>
-                  <div ref={chatListRef} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                  <div ref={chatListRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2.5">
                     {chatMessages.length === 0 ? (
                       <div className={`text-center text-xs py-10 ${mutedText}`}>
                         {isEn ? 'Waiting for viewer messages...' : 'هنوز پیامی ارسال نشده است.'}
@@ -2612,7 +2615,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
 
       {/* End Live Confirmation */}
       {showEndConfirm && (
-        <div className="fixed inset-0 z-[10700] bg-black/70 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[10700] bg-black/70 flex items-center justify-center p-4 overscroll-contain">
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${panelBg}`}>
             <h3 className="text-base font-bold">
               {isEn ? 'End live broadcast?' : 'آیا از پایان دادن پخش زنده مطمئن هستید؟'}

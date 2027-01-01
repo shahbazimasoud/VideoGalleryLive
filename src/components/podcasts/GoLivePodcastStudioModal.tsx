@@ -68,6 +68,7 @@ import {
   SoundboardTrackKind,
   SoundboardTrackMeta,
 } from '../../utils/podcastAudioMixer';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface GoLivePodcastStudioModalProps {
   open: boolean;
@@ -1281,6 +1282,8 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     onClose();
   };
 
+  useScrollLock(open);
+
   if (!open) return null;
 
   const surfaceCls = isLightMode
@@ -1295,7 +1298,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-[10500] flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-[10500] flex items-center justify-center p-2 sm:p-4 bg-black/75 backdrop-blur-sm overscroll-contain"
     >
       <div className={`w-full max-w-5xl max-h-[94vh] rounded-3xl border shadow-2xl flex flex-col overflow-hidden ${surfaceCls}`}>
         {/* Header */}
@@ -1351,7 +1354,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5">
           {error && (
             <div className="mb-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -2020,7 +2023,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                   </span>
                   <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
                 </div>
-                <div ref={chatListRef} className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+                <div ref={chatListRef} className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-2 text-xs">
                   {chatMessages.length === 0 ? (
                     <div className={`h-full flex items-center justify-center text-center ${mutedText}`}>
                       {isEn ? 'Waiting for listener messages...' : 'هنوز پیامی از شنوندگان ارسال نشده است.'}

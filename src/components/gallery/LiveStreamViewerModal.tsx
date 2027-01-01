@@ -61,6 +61,7 @@ import {
   LiveAudioReplaySnapshot,
   PodcastAudioReplayPlayer,
 } from '../podcasts/PodcastAudioVisuals';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 export interface LiveAudioPlaybackSnapshot {
   title: string;
@@ -1595,14 +1596,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     };
   }, [pseudoFullscreen]);
 
-  useEffect(() => {
-    if (!pseudoFullscreen) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [pseudoFullscreen]);
+  useScrollLock((!fullPage && !minimized) || pseudoFullscreen);
 
   const handleFullscreen = () => {
     const doc = document as Document & {
@@ -1771,7 +1765,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     ? 'fixed -left-[9999px] top-0 w-px h-px overflow-hidden opacity-0 pointer-events-none'
     : fullPage
     ? `min-h-screen w-full flex flex-col ${isLightMode ? 'bg-slate-50 text-slate-900' : 'bg-[#060911] text-slate-100'}`
-    : 'fixed inset-0 z-[10550] flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
+    : 'fixed inset-0 z-[10550] flex items-center justify-center p-2 sm:p-4 overflow-y-auto overscroll-contain';
 
   const shellCls = fullPage
     ? 'w-full max-w-7xl mx-auto flex-1 flex flex-col p-3 sm:p-5 gap-4'
@@ -1899,7 +1893,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className={`flex-1 min-h-0 overflow-y-auto ${fullPage ? '' : 'p-3 sm:p-4'}`}>
+        <div className={`flex-1 min-h-0 overflow-y-auto overscroll-contain ${fullPage ? '' : 'p-3 sm:p-4'}`}>
           {loading ? (
             <div className="flex flex-col items-center justify-center py-20 gap-3">
               <Loader2 className="w-8 h-8 animate-spin text-rose-500" />
@@ -2658,7 +2652,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   <span className={`tabular-nums ${mutedText}`}>{chatMessages.length}</span>
                 </div>
 
-                <div ref={chatListRef} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5">
+                <div ref={chatListRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-2.5">
                   {!stream.allowChat ? (
                     <div className={`text-center text-xs py-12 ${mutedText}`}>
                       {isEn ? 'Chat is disabled for this broadcast.' : 'چت برای این پخش زنده غیرفعال است.'}

@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.44.0';
+export const APP_VERSION = '1.44.1';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.44.1',
+    releaseDate: '2027-01-01',
+    type: 'patch',
+    title: 'جلوگیری از اسکرول شدن صفحه پس‌زمینه هنگام باز بودن مودال‌های پخش',
+    title_en: 'Lock Background Page Scroll on All Live & Video Playback Modals',
+    changes: [
+      'افزودن هوک مشترک useScrollLock با شمارنده مرجع برای قفل کردن اسکرول html، body و کانتینر main پنل هنگام باز بودن مودال‌های پخش',
+      'اعمال قفل اسکرول و overscroll-contain روی مودال تماشای پخش زنده (سمت کاربر)، استودیوی پخش زنده ویدیویی و پادکست (سمت پنل) و مودال پخش‌کننده ویدیو',
+      'آزاد شدن خودکار اسکرول صفحه پس‌زمینه هنگام بستن یا کوچک‌سازی (مینی‌مایز) پخش زنده صوتی پادکست',
+    ],
+    changes_en: [
+      'Added a reference-counted useScrollLock hook that locks html, body, and the panel main scroll container while playback modals are open',
+      'Applied scroll locking and overscroll-contain to LiveStreamViewerModal (viewer side), GoLiveStudioModal, GoLivePodcastStudioModal (panel side), and VideoPlayerModal',
+      'Automatically restored background scrolling when closing modals or minimizing the live podcast player',
+    ],
+  },
   {
     version: '1.44.0',
     releaseDate: '2027-01-01',

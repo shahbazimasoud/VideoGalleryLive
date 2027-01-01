@@ -32,6 +32,7 @@ import {
   trackVideoShare,
   trackVideoView,
 } from '../../services/galleryApi';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface VideoPlayerModalProps {
   video: VideoGalleryItemDto | null;
@@ -71,6 +72,8 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const [isMaximized, setIsMaximized] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const viewTrackedRef = useRef<string | null>(null);
+
+  useScrollLock(Boolean(video));
 
   useEffect(() => {
     setDetail(video);
@@ -215,7 +218,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
       className={`fixed top-0 left-0 right-0 bottom-8 z-[12000] flex transition-all duration-200 ${
         isMaximized
           ? 'p-0'
-          : 'items-start justify-center overflow-y-auto bg-black/85 modal-backdrop-blur p-3 sm:p-6'
+          : 'items-start justify-center overflow-y-auto overscroll-contain bg-black/85 modal-backdrop-blur p-3 sm:p-6'
       }`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -265,7 +268,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
           />
         </div>
 
-        <div className={`grid grid-cols-1 lg:grid-cols-12 ${isMaximized ? 'flex-1 overflow-y-auto' : ''}`}>
+        <div className={`grid grid-cols-1 lg:grid-cols-12 ${isMaximized ? 'flex-1 overflow-y-auto overscroll-contain' : ''}`}>
           {/* Primary Video + Details Column */}
           <div className="lg:col-span-8 flex flex-col">
             <div className="relative aspect-video bg-black w-full">
