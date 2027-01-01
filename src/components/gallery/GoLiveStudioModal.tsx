@@ -1500,41 +1500,46 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       className="fixed inset-0 z-[10600] bg-black/75 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
     >
       <div
-        className={`w-full max-w-5xl rounded-2xl border shadow-2xl overflow-hidden flex flex-col max-h-[95vh] ${panelBg}`}
+        className={`w-full max-w-5xl rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[94vh] ${panelBg}`}
       >
         {/* Header */}
         <div
-          className={`px-4 sm:px-5 py-3 border-b flex items-center justify-between gap-3 shrink-0 ${
-            isLightMode ? 'border-slate-200 bg-slate-50/80' : 'border-white/10 bg-black/30'
+          className={`px-4 sm:px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0 ${
+            isLightMode ? 'border-slate-200 bg-slate-50/70' : 'border-white/10 bg-white/[0.02]'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <span
-              className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shrink-0 ${
-                stage === 'live' ? 'bg-rose-600 animate-pulse' : 'bg-rose-600'
+              className={`w-10 h-10 rounded-xl bg-gradient-to-br from-rose-600 to-orange-500 flex items-center justify-center text-white shadow-lg shadow-rose-600/30 shrink-0 ${
+                stage === 'live' ? 'animate-pulse' : ''
               }`}
             >
               <Radio className="w-5 h-5" />
             </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-bold truncate">
+                <h2 className="text-sm sm:text-base font-extrabold truncate">
                   {stage === 'live'
                     ? isEn
-                      ? 'Live Broadcast Studio'
-                      : 'استودیو پخش زنده'
+                      ? 'On Air — Video Live Studio'
+                      : 'در حال پخش زنده ویدیویی'
                     : stage === 'ended'
                     ? isEn
                       ? 'Broadcast Ended'
                       : 'پخش زنده پایان یافت'
                     : isEn
-                    ? 'Go Live to Channel'
-                    : 'شروع پخش زنده در کانال'}
+                    ? 'Go Live — Video Studio'
+                    : 'استودیو پخش زنده ویدیویی'}
                 </h2>
                 {stage === 'ended' ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 text-[10px] font-bold">
                     <Check className="w-3 h-3" />
                     <span>{isEn ? 'WRAPPED' : 'پایان‌یافته'}</span>
+                  </span>
+                ) : stage === 'live' ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    <span>{isEn ? 'ON AIR' : 'زنده'}</span>
                   </span>
                 ) : (
                   <span
@@ -1569,7 +1574,13 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                 <p className={`text-[11px] truncate ${mutedText}`}>
                   {activeStream.title} · {activeStream.categoryName}
                 </p>
-              ) : null}
+              ) : (
+                <p className={`text-[11px] truncate ${mutedText}`}>
+                  {isEn
+                    ? 'Live video streaming with real-time chat, reactions & automatic replay'
+                    : 'پخش زنده ویدیویی با دوربین، میکروفون، چت زنده، واکنش‌ها و ضبط خودکار'}
+                </p>
+              )}
             </div>
           </div>
 
@@ -1907,10 +1918,10 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* Camera Preview + Live Controls */}
-              <div className={stage === 'live' ? 'lg:col-span-8 space-y-3' : 'lg:col-span-7 space-y-3'}>
-                <div className="live-player-ui relative aspect-video rounded-2xl overflow-hidden bg-black border border-white/10">
+              <div className={stage === 'live' ? 'lg:col-span-8 space-y-3' : 'lg:col-span-5 space-y-4'}>
+                <div className="live-player-ui relative aspect-video rounded-2xl overflow-hidden bg-gradient-to-br from-rose-950 via-[#15121d] to-black border border-rose-500/30 shadow-xl shadow-rose-950/15">
                   <video
                     ref={previewVideoRef}
                     autoPlay
@@ -1993,26 +2004,26 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     <button
                       type="button"
                       onClick={handleToggleMic}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border cursor-pointer transition ${
                         micMuted
-                          ? 'bg-rose-600 border-rose-600 text-white'
+                          ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-500'
                           : cardBg
                       }`}
                     >
-                      {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                      <span>{micMuted ? (isEn ? 'Muted' : 'بی‌صدا') : isEn ? 'Mic' : 'میکروفون'}</span>
+                      {micMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                      <span>{micMuted ? (isEn ? 'Unmute Mic' : 'وصل میکروفون') : isEn ? 'Mute Mic' : 'میکروفون'}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleToggleCamera}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                      className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-bold border cursor-pointer transition ${
                         cameraOff
-                          ? 'bg-rose-600 border-rose-600 text-white'
+                          ? 'bg-rose-600 border-rose-600 text-white hover:bg-rose-500'
                           : cardBg
                       }`}
                     >
-                      {cameraOff ? <VideoOff className="w-4 h-4" /> : <VideoIcon className="w-4 h-4" />}
+                      {cameraOff ? <VideoOff className="w-3.5 h-3.5" /> : <VideoIcon className="w-3.5 h-3.5" />}
                       <span>{cameraOff ? (isEn ? 'Cam Off' : 'دوربین خاموش') : isEn ? 'Camera' : 'دوربین'}</span>
                     </button>
 
@@ -2021,9 +2032,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleSwitchMobileCamera()}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${cardBg}`}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border cursor-pointer transition ${cardBg}`}
                       >
-                        <SwitchCamera className="w-4 h-4 text-rose-500" />
+                        <SwitchCamera className="w-3.5 h-3.5 text-rose-500" />
                         <span>
                           {facingMode === 'user'
                             ? isEn
@@ -2041,13 +2052,13 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleToggleScreenShare()}
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold border cursor-pointer transition ${
                           screenSharing
-                            ? 'bg-blue-600 border-blue-600 text-white'
+                            ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-500'
                             : cardBg
                         }`}
                       >
-                        <MonitorUp className="w-4 h-4" />
+                        <MonitorUp className="w-3.5 h-3.5" />
                         <span>
                           {screenSharing
                             ? isEn
@@ -2204,15 +2215,19 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                   </div>
                 )}
 
-                {/* Device Selector Card (Laptop / External USB Camera & Mic + Mobile multi-lens) */}
-                <div className={`p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-2 gap-3 ${cardBg}`}>
-                  <div className="space-y-1">
+                {/* Device Selector Card (Laptop / External USB Camera & Mic + Quality in Setup) */}
+                <div
+                  className={`p-3.5 rounded-2xl border grid gap-3 ${cardBg} ${
+                    stage === 'live' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                  }`}
+                >
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <label className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${mutedText}`}>
                         <Camera className="w-3.5 h-3.5 text-rose-500" />
                         <span>
                           {isEn
-                            ? `Camera (${cameras.length})`
+                            ? `Camera Input (${cameras.length})`
                             : `انتخاب دوربین (${cameras.length} شناسایی شد)`}
                         </span>
                       </label>
@@ -2228,7 +2243,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     <select
                       value={selectedCameraId}
                       onChange={(e) => void handleCameraChange(e.target.value)}
-                      className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                      className={`w-full h-9 px-3 rounded-xl border text-xs focus:outline-none ${inputCls}`}
                     >
                       {cameras.length === 0 ? (
                         <option value="">
@@ -2244,19 +2259,19 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     </select>
                   </div>
 
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <label className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${mutedText}`}>
                       <Mic className="w-3.5 h-3.5 text-blue-500" />
                       <span>
                         {isEn
-                          ? `Microphone (${microphones.length})`
+                          ? `Microphone Input (${microphones.length})`
                           : `انتخاب میکروفون (${microphones.length} شناسایی شد)`}
                       </span>
                     </label>
                     <select
                       value={selectedMicId}
                       onChange={(e) => void handleMicChange(e.target.value)}
-                      className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
+                      className={`w-full h-9 px-3 rounded-xl border text-xs focus:outline-none ${inputCls}`}
                     >
                       {microphones.length === 0 ? (
                         <option value="">
@@ -2271,6 +2286,24 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       )}
                     </select>
                   </div>
+
+                  {stage !== 'live' && (
+                    <div className="space-y-1.5">
+                      <label className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${mutedText}`}>
+                        <VideoIcon className="w-3.5 h-3.5 text-amber-500" />
+                        <span>{isEn ? 'Stream Quality' : 'کیفیت پخش ویدیو'}</span>
+                      </label>
+                      <select
+                        value={qualityPreset}
+                        onChange={(e) => void handleQualityChange(e.target.value as LiveQualityPreset)}
+                        className={`w-full h-9 px-3 rounded-xl border text-xs focus:outline-none ${inputCls}`}
+                      >
+                        <option value="720p">720p HD</option>
+                        <option value="480p">480p SD</option>
+                        <option value="360p">{isEn ? '360p (Low Data)' : '360p (کم‌مصرف)'}</option>
+                      </select>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2376,63 +2409,94 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                   )}
                 </div>
               ) : (
-                <form onSubmit={handleGoLive} className="lg:col-span-5 space-y-3">
+                <form onSubmit={handleGoLive} className="lg:col-span-7 space-y-4">
                   {formError && (
-                    <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-500 text-xs">
-                      {formError}
+                    <div className="px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{formError}</span>
                     </div>
                   )}
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold">
-                      {isEn ? 'Channel *' : 'کانال مقصد *'}
-                    </label>
-                    {loadingChannels ? (
-                      <div className={`h-9 px-3 rounded-lg border flex items-center gap-2 text-xs ${cardBg}`}>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>{isEn ? 'Loading channels...' : 'در حال دریافت کانال‌ها...'}</span>
-                      </div>
-                    ) : channels.length === 0 ? (
-                      <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-500 text-xs">
-                        {isEn
-                          ? 'No channels are assigned to your account for live broadcasting.'
-                          : 'هیچ کانال مجازی برای شروع پخش زنده به حساب شما تخصیص داده نشده است.'}
-                      </div>
-                    ) : (
-                      <select
-                        value={categoryId}
-                        onChange={(e) => setCategoryId(e.target.value)}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5 sm:col-span-2">
+                      <label className={`text-xs font-semibold block ${mutedText}`}>
+                        {isEn ? 'Live Video Title' : 'عنوان پخش زنده'} *
+                      </label>
+                      <input
+                        type="text"
+                        value={title}
+                        onChange={(e) => setTitle(e.target.value)}
                         required
-                        className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
-                      >
-                        {channels.map((ch) => (
-                          <option key={ch.id} value={ch.id}>
-                            {ch.name}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                        maxLength={140}
+                        placeholder={
+                          isEn ? 'e.g. Weekly Team Briefing' : 'مثلاً: جلسه زنده آموزشی یا گزارش هفتگی'
+                        }
+                        className={`w-full h-10 px-3.5 rounded-xl border text-xs sm:text-sm focus:outline-none ${inputCls}`}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className={`text-xs font-semibold block ${mutedText}`}>
+                        {isEn ? 'Video Channel' : 'کانال مقصد'} *
+                      </label>
+                      {loadingChannels ? (
+                        <div className={`h-10 rounded-xl border px-3 flex items-center gap-2 text-xs ${cardBg}`}>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" />
+                          <span>{isEn ? 'Loading channels...' : 'در حال دریافت کانال‌ها...'}</span>
+                        </div>
+                      ) : channels.length === 0 ? (
+                        <div className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-500 text-[11px]">
+                          {isEn
+                            ? 'No channels assigned.'
+                            : 'کانال مجازی برای پخش زنده تخصیص نیافته است.'}
+                        </div>
+                      ) : (
+                        <select
+                          value={categoryId}
+                          onChange={(e) => setCategoryId(e.target.value)}
+                          required
+                          className={`w-full h-10 px-3 rounded-xl border text-xs sm:text-sm focus:outline-none ${inputCls}`}
+                        >
+                          {channels.map((ch) => (
+                            <option key={ch.id} value={ch.id}>
+                              {ch.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className={`text-xs font-semibold block ${mutedText}`}>
+                        {isEn ? 'Visibility' : 'سطح دسترسی'}
+                      </label>
+                      <div className={`grid grid-cols-2 p-1 rounded-xl border ${cardBg}`}>
+                        <button
+                          type="button"
+                          onClick={() => setVisibility('public')}
+                          className={`h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                            visibility === 'public' ? 'bg-rose-600 text-white' : mutedText
+                          }`}
+                        >
+                          <Globe className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Public' : 'عمومی'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibility('internal')}
+                          className={`h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                            visibility === 'internal' ? 'bg-amber-600 text-white' : mutedText
+                          }`}
+                        >
+                          <Lock className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Internal' : 'داخلی'}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold">
-                      {isEn ? 'Live Title *' : 'عنوان پخش زنده *'}
-                    </label>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      required
-                      maxLength={140}
-                      placeholder={
-                        isEn ? 'e.g. Weekly Team Briefing' : 'مثلاً: جلسه زنده آموزشی یا گزارش هفتگی'
-                      }
-                      className={`w-full h-9 px-3 rounded-lg border text-xs focus:outline-none ${inputCls}`}
-                    />
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold">
+                  <div className="space-y-1.5">
+                    <label className={`text-xs font-semibold block ${mutedText}`}>
                       {isEn ? 'Description' : 'توضیحات (اختیاری)'}
                     </label>
                     <textarea
@@ -2440,125 +2504,105 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                       onChange={(e) => setDescription(e.target.value)}
                       rows={2}
                       maxLength={1000}
-                      placeholder={isEn ? 'Short topic summary...' : 'توضیح کوتاه درباره موضوع این پخش...'}
-                      className={`w-full p-2.5 rounded-lg border text-xs focus:outline-none resize-none ${inputCls}`}
+                      placeholder={
+                        isEn
+                          ? 'Short overview of this live video broadcast...'
+                          : 'توضیح کوتاهی درباره موضوع این پخش زنده...'
+                      }
+                      className={`w-full p-3 rounded-xl border text-xs sm:text-sm focus:outline-none resize-none ${inputCls}`}
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold">
-                        {isEn ? 'Visibility' : 'سطح دسترسی'}
-                      </label>
-                      <select
-                        value={visibility}
-                        onChange={(e) => setVisibility(e.target.value as LiveStreamVisibility)}
-                        className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
-                      >
-                        <option value="public">{isEn ? 'Public' : 'عمومی (همه)'}</option>
-                        <option value="internal">{isEn ? 'Internal (Signed-in)' : 'داخلی (کاربران واردشده)'}</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-semibold">
-                        {isEn ? 'Quality' : 'کیفیت تصویر'}
-                      </label>
-                      <select
-                        value={qualityPreset}
-                        onChange={(e) => void handleQualityChange(e.target.value as LiveQualityPreset)}
-                        className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:outline-none ${inputCls}`}
-                      >
-                        <option value="720p">720p HD</option>
-                        <option value="480p">480p SD</option>
-                        <option value="360p">{isEn ? '360p (Low Data)' : '360p (کم‌مصرف)'}</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className={`p-2.5 rounded-xl border space-y-2 text-xs ${cardBg}`}>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Globe className="w-3.5 h-3.5 text-emerald-500" />
-                        <span>{isEn ? 'Show on homepage' : 'نمایش در صفحه اصلی'}</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={showOnHome}
-                        onChange={(e) => setShowOnHome(e.target.checked)}
-                        className="accent-rose-600 w-4 h-4"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span>{isEn ? 'Allow live chat' : 'فعال بودن چت زنده'}</span>
-                      <input
-                        type="checkbox"
-                        checked={allowChat}
-                        onChange={(e) => setAllowChat(e.target.checked)}
-                        className="accent-rose-600 w-4 h-4"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span>{isEn ? 'Allow live likes' : 'فعال بودن لایک زنده'}</span>
-                      <input
-                        type="checkbox"
-                        checked={allowLikes}
-                        onChange={(e) => setAllowLikes(e.target.checked)}
-                        className="accent-rose-600 w-4 h-4"
-                      />
-                    </label>
-                    <label className="flex items-center justify-between cursor-pointer">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Smile className="w-3.5 h-3.5 text-amber-500" />
-                        <span>{isEn ? 'Allow emoji reactions' : 'فعال بودن ری‌اکت روی ویدیو'}</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={allowReactions}
-                        onChange={(e) => setAllowReactions(e.target.checked)}
-                        className="accent-rose-600 w-4 h-4"
-                      />
-                    </label>
-                    {allowReactions && (
-                      <div className="pt-1 border-t border-white/10">
-                        <div className={`text-[10px] font-semibold mb-1.5 ${mutedText}`}>
-                          {isEn ? 'Select allowed reaction emojis:' : 'انتخاب ایموجی‌های مجاز برای ری‌اکت:'}
-                        </div>
-                        <ReactionPicker
-                          selected={allowedReactions}
-                          onChange={setAllowedReactions}
-                          isLightMode={isLightMode}
-                          isEn={isEn}
-                        />
-                      </div>
-                    )}
-                    <label className="flex items-center justify-between cursor-pointer pt-1 border-t border-white/10">
-                      <span>{isEn ? 'Record replay locally' : 'ضبط نسخه بازپخش روی دستگاه'}</span>
-                      <input
-                        type="checkbox"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <IosSwitchRow
+                      checked={showOnHome}
+                      isLightMode={isLightMode}
+                      activeTrackClass="bg-rose-500"
+                      activeIconClass="bg-rose-500/15 text-rose-500"
+                      icon={showOnHome ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      label={isEn ? 'Show on Live Page' : 'نمایش در صفحه پخش زنده'}
+                      statusText={showOnHome ? (isEn ? 'Visible' : 'فعال') : isEn ? 'Hidden' : 'مخفی'}
+                      onToggle={() => setShowOnHome((v) => !v)}
+                    />
+                    <IosSwitchRow
+                      checked={allowChat}
+                      isLightMode={isLightMode}
+                      activeTrackClass="bg-sky-500"
+                      activeIconClass="bg-sky-500/15 text-sky-500"
+                      icon={allowChat ? <MessageSquare className="w-4 h-4" /> : <MessageSquareOff className="w-4 h-4" />}
+                      label={isEn ? 'Live Chat' : 'چت زنده بینندگان'}
+                      statusText={allowChat ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'بسته'}
+                      onToggle={() => setAllowChat((v) => !v)}
+                    />
+                    <IosSwitchRow
+                      checked={allowLikes}
+                      isLightMode={isLightMode}
+                      activeTrackClass="bg-rose-500"
+                      activeIconClass="bg-rose-500/15 text-rose-500"
+                      icon={<Heart className={`w-4 h-4 ${allowLikes ? 'fill-current' : ''}`} />}
+                      label={isEn ? 'Likes' : 'پسندیدن (لایک)'}
+                      statusText={allowLikes ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'غیرفعال'}
+                      onToggle={() => setAllowLikes((v) => !v)}
+                    />
+                    <IosSwitchRow
+                      checked={allowReactions}
+                      isLightMode={isLightMode}
+                      activeTrackClass="bg-amber-500"
+                      activeIconClass="bg-amber-500/15 text-amber-500"
+                      icon={<Smile className="w-4 h-4" />}
+                      label={isEn ? 'Emoji Reactions' : 'واکنش ایموجی'}
+                      statusText={allowReactions ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'غیرفعال'}
+                      onToggle={() => setAllowReactions((v) => !v)}
+                    />
+                    <div className="sm:col-span-2">
+                      <IosSwitchRow
                         checked={recordLocally}
-                        onChange={(e) => setRecordLocally(e.target.checked)}
-                        className="accent-rose-600 w-4 h-4"
+                        isLightMode={isLightMode}
+                        activeTrackClass="bg-emerald-500"
+                        activeIconClass="bg-emerald-500/15 text-emerald-500"
+                        icon={<Download className="w-4 h-4" />}
+                        label={isEn ? 'Record replay locally' : 'ضبط نسخه بازپخش روی دستگاه'}
+                        statusText={recordLocally ? (isEn ? 'Recording enabled' : 'فعال') : isEn ? 'Off' : 'غیرفعال'}
+                        onToggle={() => setRecordLocally((v) => !v)}
                       />
-                    </label>
+                    </div>
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={stage === 'starting' || channels.length === 0}
-                    className="w-full h-11 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 shadow-lg shadow-rose-600/25 transition cursor-pointer disabled:opacity-50"
-                  >
-                    {stage === 'starting' ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>{isEn ? 'Starting Live...' : 'در حال شروع پخش زنده...'}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Radio className="w-4 h-4" />
-                        <span>{isEn ? 'Start Live Broadcast' : 'شروع پخش زنده'}</span>
-                      </>
-                    )}
-                  </button>
+                  {allowReactions && (
+                    <ReactionPicker
+                      selected={allowedReactions}
+                      onChange={setAllowedReactions}
+                      isLightMode={isLightMode}
+                      isEn={isEn}
+                    />
+                  )}
+
+                  <div className="pt-2 flex flex-wrap items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      className={`px-4 py-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${cardBg}`}
+                    >
+                      {isEn ? 'Cancel' : 'انصراف'}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={stage === 'starting' || channels.length === 0 || !title.trim()}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 hover:brightness-110 text-white text-xs sm:text-sm font-bold shadow-lg shadow-rose-600/30 disabled:opacity-50 cursor-pointer transition"
+                    >
+                      {stage === 'starting' ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>{isEn ? 'Starting...' : 'در حال راه‌اندازی...'}</span>
+                        </>
+                      ) : (
+                        <>
+                          <Radio className="w-4 h-4" />
+                          <span>{isEn ? 'Start Live Broadcast' : 'شروع پخش زنده'}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </form>
               )}
             </div>

@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.43.2';
+export const APP_VERSION = '1.44.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.44.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'بازطراحی مودال شروع پخش زنده ویدیویی هم‌سبک با استودیوی پادکست',
+    title_en: 'Redesign Video Go Live Studio Setup Modal to Match Podcast Live Studio',
+    changes: [
+      'بازآرایی هدر مودال شروع پخش زنده ویدیویی با آیکون گرادیانی، عنوان و زیرعنوان مشابه استودیوی پخش زنده پادکست و نشان وضعیت ON AIR / پایان‌یافته',
+      'تغییر چیدمان مرحله راه‌اندازی به ساختار دوستونه متعادل (ستون پیش‌نمایش دوربین، دکمه‌های کپسولی کنترل سریع و انتخاب دوربین/میکروفون/کیفیت در یک سمت و فرم استاندارد در سمت دیگر) بدون قطع شدن تصویر در انتقال به پخش زنده',
+      'تبدیل انتخاب سطح دسترسی به سوییچ دوگانه «عمومی / داخلی»، تبدیل چک‌باکس‌ها به کارت‌های تاگل دوستونه iOS و هماهنگ‌سازی دکمه‌های انصراف و شروع پخش زنده',
+    ],
+    changes_en: [
+      'Upgraded the Video Go Live modal header with a gradient studio badge, descriptive subtitle, and ON AIR / WRAPPED status pills matching the Podcast Live Studio',
+      'Refactored the setup stage into the balanced two-column studio layout (preview stage, pill controls, and camera/mic/quality card on one side; spacious metadata form on the other) while keeping the camera element mounted across live transition',
+      'Replaced flat visibility dropdown and checkboxes with a Public/Internal segmented toggle, a 2-column grid of iOS-style switch cards, standalone reaction picker, and aligned Cancel / gradient Start Live actions',
+    ],
+  },
   {
     version: '1.43.2',
     releaseDate: '2027-01-01',
