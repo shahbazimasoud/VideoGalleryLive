@@ -24,6 +24,8 @@ import {
   Smile,
   Film,
   Headphones,
+  UploadCloud,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
@@ -40,6 +42,7 @@ import {
   LiveManageStats,
   LiveStreamDto,
   LiveStreamVisibility,
+  publishLiveStreamApi,
   updateLiveStreamApi,
 } from '../../services/liveApi';
 import { formatFileSize, formatPersianDate } from '../../services/galleryApi';
@@ -114,6 +117,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
 
   const [deletingStream, setDeletingStream] = useState<LiveStreamDto | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
+  const [publishingStreamId, setPublishingStreamId] = useState<string | null>(null);
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkBusy, setBulkBusy] = useState<LiveBulkAction | null>(null);
@@ -308,6 +312,40 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       );
     } catch {
       onNotify('error', isEn ? 'Could not copy link.' : 'کپی لینک انجام نشد.');
+    }
+  };
+
+  const handlePublishStream = async (stream: LiveStreamDto) => {
+    if (publishingStreamId) return;
+    setPublishingStreamId(stream.id);
+    try {
+      const res = await publishLiveStreamApi(
+        stream.id,
+        isPodcast ? { audioFormat: 'mp3' } : undefined
+      );
+      setStreams((prev) => prev.map((s) => (s.id === res.stream.id ? res.stream : s)));
+      if (res.alreadyPublished) {
+        onNotify(
+          'info',
+          isPodcast
+            ? isEn ? 'Already published as a podcast episode.' : 'این پخش زنده قبلاً به عنوان اپیزود پادکست منتشر شده است.'
+            : isEn ? 'Already published to the video gallery.' : 'این پخش زنده قبلاً در گالری ویدیو منتشر شده است.'
+        );
+      } else {
+        onNotify(
+          'success',
+          isPodcast
+            ? isEn ? 'Published as a podcast episode (MP3) with cover and details.' : 'با موفقیت به عنوان اپیزود پادکست (MP3) با کاور و توضیحات منتشر شد.'
+            : isEn ? 'Published to the video gallery with cover and details.' : 'با موفقیت همراه با کاور و توضیحات در گالری ویدیو منتشر شد.'
+        );
+      }
+    } catch (err: any) {
+      onNotify(
+        'error',
+        err?.message || (isEn ? 'Failed to publish recorded broadcast.' : 'خطا در انتشار فایل ضبط‌شده.')
+      );
+    } finally {
+      setPublishingStreamId(null);
     }
   };
 
@@ -519,6 +557,22 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       icon: Pencil,
       onClick: () => openEditModal(stream),
     },
+    ...(stream.status === 'ended' && stream.hasRecording && !stream.publishedItemId
+      ? [
+          {
+            id: 'publish',
+            label:
+              publishingStreamId === stream.id
+                ? isEn ? 'Publishing...' : 'در حال انتشار...'
+                : isPodcast
+                ? isEn ? 'Publish as Podcast Episode' : 'انتشار به عنوان اپیزود پادکست'
+                : isEn ? 'Publish to Video Gallery' : 'انتشار در گالری ویدیو',
+            icon: UploadCloud,
+            onClick: () => void handlePublishStream(stream),
+            disabled: publishingStreamId === stream.id,
+          },
+        ]
+      : []),
     ...(stream.status === 'live'
       ? [
           {
@@ -997,6 +1051,16 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                                       ? isEn ? 'Audio Recorded' : 'صوت ضبط‌شده'
                                       : isEn ? 'Recorded' : 'ضبط‌شده'}
                                     {stream.recordingSizeBytes ? ` · ${formatFileSize(stream.recordingSizeBytes)}` : ''}
+                                  </span>
+                                </span>
+                              )}
+                              {stream.publishedItemId && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-500 font-semibold text-[10px]">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>
+                                    {stream.publishedItemType === 'podcast'
+                                      ? isEn ? 'Published Episode' : 'منتشرشده در پادکست'
+                                      : isEn ? 'Published Video' : 'منتشرشده در گالری'}
                                   </span>
                                 </span>
                               )}

@@ -30,6 +30,7 @@ import {
   Circle,
   Smile,
   Globe,
+  UploadCloud,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
@@ -50,6 +51,7 @@ import {
   LiveStreamDto,
   LiveStreamVisibility,
   MediaDeviceOption,
+  publishLiveStreamApi,
   updateLiveStreamApi,
   WS_BIN_FRAME_JPEG,
   WS_BIN_MSE_CHUNK,
@@ -233,6 +235,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   const [recordedExt, setRecordedExt] = useState('webm');
   const [formError, setFormError] = useState<string | null>(null);
   const [endingBusy, setEndingBusy] = useState(false);
+  const [publishingBusy, setPublishingBusy] = useState(false);
+  const [publishedVideoId, setPublishedVideoId] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
   const [showEndConfirm, setShowEndConfirm] = useState(false);
 
   // Refs for cleanup & live media relay
@@ -748,6 +753,9 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
 
     setStage('setup');
     setEndedSummary(null);
+    setPublishingBusy(false);
+    setPublishedVideoId(null);
+    setPublishError(null);
     setActiveStream(null);
     setChatMessages([]);
     setViewerCount(0);
@@ -1285,6 +1293,25 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
     if (summary) onStreamEnded?.(summary);
   };
 
+  const handlePublishToGallery = async () => {
+    const targetId = endedSummary?.id || activeStream?.id;
+    if (!targetId || publishingBusy || publishedVideoId) return;
+    setPublishingBusy(true);
+    setPublishError(null);
+    try {
+      const res = await publishLiveStreamApi(targetId);
+      setPublishedVideoId(res.itemId);
+      setEndedSummary(res.stream);
+      onStreamEnded?.(res.stream);
+    } catch (err: any) {
+      setPublishError(
+        err?.message || (isEn ? 'Failed to publish to video gallery.' : 'خطا در انتشار در گالری ویدیو.')
+      );
+    } finally {
+      setPublishingBusy(false);
+    }
+  };
+
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatInput.trim();
@@ -1584,18 +1611,57 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                 </div>
               </div>
 
-              {recordedUrl && (
-                <a
-                  href={recordedUrl}
-                  download={`live-${endedSummary?.id || Date.now()}.${recordedExt}`}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>{isEn ? 'Download Recorded Replay' : 'دانلود فایل ضبط‌شده لایو'}</span>
-                </a>
+              {publishError && (
+                <div className="max-w-md mx-auto rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-500 text-xs px-3 py-2">
+                  {publishError}
+                </div>
               )}
 
-              <div className="flex items-center justify-center gap-2 pt-2">
+              {publishedVideoId && (
+                <div className="max-w-md mx-auto rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-500 text-xs font-semibold px-3.5 py-2.5 flex items-center justify-center gap-2">
+                  <Check className="w-4 h-4 shrink-0" />
+                  <span>
+                    {isEn
+                      ? 'Published to the Video Gallery successfully!'
+                      : 'با موفقیت همراه با کاور و توضیحات در گالری ویدیو منتشر شد!'}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                {endedSummary?.hasRecording && !publishedVideoId && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePublishToGallery()}
+                    disabled={publishingBusy}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-sm font-bold shadow-sm transition cursor-pointer"
+                  >
+                    {publishingBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <UploadCloud className="w-4 h-4" />
+                    )}
+                    <span>
+                      {publishingBusy
+                        ? isEn ? 'Publishing...' : 'در حال انتشار...'
+                        : isEn ? 'Publish to Video Gallery' : 'انتشار در گالری ویدیو'}
+                    </span>
+                  </button>
+                )}
+
+                {recordedUrl && (
+                  <a
+                    href={recordedUrl}
+                    download={`live-${endedSummary?.id || Date.now()}.${recordedExt}`}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{isEn ? 'Download Recorded Replay' : 'دانلود فایل ضبط‌شده لایو'}</span>
+                  </a>
+                )}
+              </div>
+
+              <div className="flex items-center justify-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={onClose}

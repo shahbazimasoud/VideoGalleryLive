@@ -55,6 +55,9 @@ export interface LiveStreamRecord {
   recordingFileName?: string | null;
   recordingMime?: string | null;
   recordingSizeBytes?: number;
+  publishedItemId?: string | null;
+  publishedItemType?: 'video' | 'podcast' | null;
+  publishedAt?: string | null;
   broadcasterKeyHash: string;
   chatMessages: LiveChatMessage[];
 }
@@ -92,6 +95,9 @@ export interface LiveStreamPublicDto {
   hasRecording: boolean;
   recordingMime: string | null;
   recordingSizeBytes: number;
+  publishedItemId: string | null;
+  publishedItemType: 'video' | 'podcast' | null;
+  publishedAt: string | null;
 }
 
 export interface ViewerSession {
@@ -527,6 +533,9 @@ export function initLiveStreams(): void {
           recordingFileName: hasRec ? item.recordingFileName : null,
           recordingMime: hasRec ? (item.recordingMime || (item.streamKind === 'podcast' ? 'audio/webm' : 'video/webm')) : null,
           recordingSizeBytes: hasRec ? recSize : 0,
+          publishedItemId: typeof item.publishedItemId === 'string' && item.publishedItemId ? item.publishedItemId : null,
+          publishedItemType: item.publishedItemType === 'podcast' || item.publishedItemType === 'video' ? item.publishedItemType : null,
+          publishedAt: typeof item.publishedAt === 'string' && item.publishedAt ? item.publishedAt : null,
           chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
           previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
         });
@@ -623,6 +632,9 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     hasRecording: Boolean(record.hasRecording && record.recordingFileName),
     recordingMime: record.hasRecording ? (record.recordingMime || (record.streamKind === 'podcast' ? 'audio/webm' : 'video/webm')) : null,
     recordingSizeBytes: Number(record.recordingSizeBytes) || 0,
+    publishedItemId: record.publishedItemId || null,
+    publishedItemType: record.publishedItemType || null,
+    publishedAt: record.publishedAt || null,
   };
 }
 
@@ -788,6 +800,20 @@ export function endLiveStream(streamId: string): LiveStreamPublicDto | null {
     );
     scheduleSave();
   }
+  return toPublicLiveDto(record);
+}
+
+export function markLiveStreamPublished(
+  streamId: string,
+  itemId: string,
+  itemType: 'video' | 'podcast'
+): LiveStreamPublicDto | null {
+  const record = streamsMap.get(streamId);
+  if (!record) return null;
+  record.publishedItemId = itemId;
+  record.publishedItemType = itemType;
+  record.publishedAt = new Date().toISOString();
+  scheduleSave();
   return toPublicLiveDto(record);
 }
 

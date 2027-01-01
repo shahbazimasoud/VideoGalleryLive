@@ -1,19 +1,34 @@
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { spawn } from 'child_process';
 import { Router, Request, Response } from 'express';
 import { verifyToken } from './auth';
-import { findUserById, findUserByUsername, getEffectivePolicyForUser, addAuditLog } from './db';
+import { findUserById, findUserByUsername, getEffectivePolicyForUser, addAuditLog, addMediaUploadAuditLog } from './db';
 import {
+  createVideoRecord,
+  ensureCategoryDirectory,
+  getGallerySettings,
+  getMimeForExtension,
+  getSafeMediaFilePath,
+  getVideoById,
+  isConfinedPath,
   listAllCategories,
   resolveGalleryPermissions,
+  sanitizeFolderSegment,
   VideoGalleryActor,
 } from './galleryService';
 import {
   canAccessPodcastCategory,
+  createPodcastEpisode,
+  ensurePodcastDir,
+  getAudioMimeForExtension,
+  getPodcastEpisodeById,
+  getPodcastSettings,
   listPodcastCategories,
   resolvePodcastPermissions,
+  savePodcastCoverFromDataUrl,
 } from './podcastService';
 import {
   createLiveStream,
@@ -26,6 +41,7 @@ import {
   incrementStreamLike,
   listStreams,
   LiveStreamKind,
+  markLiveStreamPublished,
   PRESET_LIVE_REACTIONS,
   toPublicChatMessage,
   toPublicLiveDto,
@@ -917,4 +933,497 @@ liveRouter.delete('/live/streams/:id', async (req: Request, res: Response) => {
     level: 'warning',
   }).catch(() => {});
   return res.json({ success: true });
+});
+
+function probeMediaMetadata(filePath: string): Promise<{ duration: number; width: number; height: number }> {
+  return new Promise((resolve) => {
+    const fallback = { duration: 0, width: 0, height: 0 };
+    const args = [
+      '-v', 'error',
+      '-print_format', 'json',
+      '-show_format',
+      '-show_streams',
+      filePath,
+    ];
+    let out = '';
+    let settled = false;
+    const finish = (val: { duration: number; width: number; height: number }) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn('ffprobe', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch {
+      finish(fallback);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch {}
+      finish(fallback);
+    }, 10000);
+    proc.stdout?.on('data', (chunk) => {
+      if (out.length < 65536) out += chunk.toString();
+    });
+    proc.on('error', () => {
+      clearTimeout(timer);
+      finish(fallback);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0 || !out.trim()) {
+        finish(fallback);
+        return;
+      }
+      try {
+        const parsed = JSON.parse(out);
+        const durRaw = Number(parsed?.format?.duration);
+        const duration = Number.isFinite(durRaw) && durRaw > 0 ? Math.round(durRaw) : 0;
+        const streams = Array.isArray(parsed?.streams) ? parsed.streams : [];
+        const vStream = streams.find((s: any) => s?.codec_type === 'video');
+        finish({
+          duration,
+          width: Number(vStream?.width) > 0 ? Math.round(Number(vStream.width)) : 0,
+          height: Number(vStream?.height) > 0 ? Math.round(Number(vStream.height)) : 0,
+        });
+      } catch {
+        finish(fallback);
+      }
+    });
+  });
+}
+
+function extractVideoThumbnail(videoPath: string, outThumbPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const args = ['-y', '-ss', '00:00:01', '-i', videoPath, '-frames:v', '1', '-q:v', '3', outThumbPath];
+    let proc: ReturnType<typeof spawn>;
+    try {
+      proc = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'ignore'] });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch {}
+      resolve(false);
+    }, 15000);
+    proc.on('error', () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      try {
+        resolve(code === 0 && fs.existsSync(outThumbPath) && fs.statSync(outThumbPath).size > 256);
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+function saveVideoCoverDataUrl(
+  storageRoot: string,
+  videoId: string,
+  dataUrl: string
+): string {
+  const m = String(dataUrl || '').match(/^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!m) return '';
+  const buf = Buffer.from(m[2].replace(/\s+/g, ''), 'base64');
+  if (buf.length === 0 || buf.length > 5 * 1024 * 1024) return '';
+  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
+  const isPng = buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isWebp = buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+  if (!isJpeg && !isPng && !isWebp) return '';
+  const ext = isPng ? 'png' : isWebp ? 'webp' : 'jpg';
+  const thumbFilename = `${videoId}-${Date.now()}.${ext}`;
+  const thumbPath = getSafeMediaFilePath(storageRoot, thumbFilename, 'thumbnails');
+  if (!thumbPath) return '';
+  fs.mkdirSync(path.dirname(thumbPath), { recursive: true });
+  fs.writeFileSync(thumbPath, buf);
+  return thumbFilename;
+}
+
+// One-click publish of an ended recorded live stream into Video Gallery or Podcast Episodes
+liveRouter.post('/live/streams/:id/publish', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (record.status !== 'ended') {
+    return res.status(400).json({
+      success: false,
+      error: 'ابتدا باید پخش زنده پایان یابد تا بتوان فایل ضبط‌شده را منتشر کرد.',
+    });
+  }
+
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+  const rawDesc = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+  const rawCatId = typeof req.body?.categoryId === 'string' ? req.body.categoryId.trim() : '';
+  const rawVis = req.body?.visibility === 'internal' || req.body?.visibility === 'public'
+    ? req.body.visibility
+    : record.visibility;
+
+  const title = (rawTitle || record.title || (recKind === 'podcast' ? 'اپیزود پخش زنده' : 'ویدیوی پخش زنده')).slice(0, 180);
+  const description = (rawDesc || record.description || '').slice(0, 4000);
+  const targetCategoryId = rawCatId || record.categoryId;
+
+  try {
+    if (recKind === 'podcast') {
+      const categories = await listPodcastCategories();
+      const perms = resolvePodcastPermissions(actor, categories);
+      const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageLivePodcasts || perms.canManageSettings);
+      const isHostAllowed = record.hostUserId === actor.userId && (perms.canGoLivePodcasts || perms.canUploadPodcasts);
+      if (!canManageAll && !isHostAllowed) {
+        return res.status(403).json({ success: false, error: 'شما مجوز انتشار این پادکست زنده را ندارید.' });
+      }
+      const targetCat = categories.find((c) => c.id === targetCategoryId);
+      if (!targetCat) {
+        return res.status(400).json({ success: false, error: 'کانال پادکست مقصد یافت نشد.' });
+      }
+      if (!perms.isSuperAdmin && !canAccessPodcastCategory(perms, targetCat.id)) {
+        return res.status(403).json({ success: false, error: 'دسترسی به کانال پادکست مقصد ندارید.' });
+      }
+
+      // Idempotency: return existing published episode if still present
+      if (record.publishedItemId && record.publishedItemType === 'podcast') {
+        const existingEp = await getPodcastEpisodeById(record.publishedItemId);
+        if (existingEp) {
+          return res.json({
+            success: true,
+            alreadyPublished: true,
+            itemType: 'podcast',
+            itemId: existingEp.id,
+            itemTitle: existingEp.title,
+            stream: toPublicLiveDto(record),
+          });
+        }
+      }
+
+      finalizeRecording(streamId);
+      const srcPath = getSafeRecordingPath(record.recordingFileName);
+      if (!record.hasRecording || !srcPath || !fs.existsSync(srcPath)) {
+        return res.status(404).json({
+          success: false,
+          error: 'فایل صوتی ضبط‌شده‌ای برای انتشار در پادکست‌ها یافت نشد.',
+        });
+      }
+      const srcStat = fs.statSync(srcPath);
+      if (srcStat.size <= 1024) {
+        return res.status(400).json({
+          success: false,
+          error: 'حجم فایل ضبط‌شده برای انتشار کافی نیست.',
+        });
+      }
+
+      const settings = await getPodcastSettings();
+      const storageRoot = path.resolve(settings.storagePath);
+      const subDir = sanitizeFolderSegment(targetCat.slug || targetCat.name, 'show');
+      const targetDir = path.resolve(storageRoot, subDir);
+      if (!isConfinedPath(storageRoot, targetDir)) {
+        return res.status(400).json({ success: false, error: 'مسیر ذخیره‌سازی پادکست نامعتبر است.' });
+      }
+      await ensurePodcastDir(targetDir);
+
+      const requestedAudioFmt = String(req.body?.audioFormat || 'mp3').trim().toLowerCase();
+      const epId = `ep-live-${crypto.randomBytes(6).toString('hex')}`;
+      let ext = srcPath.endsWith('.mp4') ? 'm4a' : 'webm';
+      let finalPath = path.resolve(targetDir, `${epId}.${ext}`);
+
+      if (requestedAudioFmt === 'mp3' || requestedAudioFmt === 'm4a') {
+        const targetSpec = AUDIO_FORMAT_MAP[requestedAudioFmt];
+        const convertedPath = path.resolve(targetDir, `${epId}.${targetSpec.ext}`);
+        if (!isConfinedPath(storageRoot, convertedPath)) {
+          return res.status(400).json({ success: false, error: 'مسیر ذخیره‌سازی نامعتبر است.' });
+        }
+        try {
+          if (requestedAudioFmt === 'm4a' && srcPath.endsWith('.mp4')) {
+            await fs.promises.copyFile(srcPath, convertedPath);
+          } else {
+            await transcodePodcastAudio(srcPath, convertedPath, targetSpec.ffmpegArgs);
+          }
+          finalPath = convertedPath;
+          ext = targetSpec.ext;
+        } catch {
+          // Graceful fallback to copying original recorded audio
+          if (!isConfinedPath(storageRoot, finalPath)) {
+            return res.status(400).json({ success: false, error: 'مسیر ذخیره‌سازی نامعتبر است.' });
+          }
+          await fs.promises.copyFile(srcPath, finalPath);
+        }
+      } else {
+        if (!isConfinedPath(storageRoot, finalPath)) {
+          return res.status(400).json({ success: false, error: 'مسیر ذخیره‌سازی نامعتبر است.' });
+        }
+        await fs.promises.copyFile(srcPath, finalPath);
+      }
+
+      let coverPath = '';
+      if (record.previewImageDataUrl) {
+        try {
+          const saved = await savePodcastCoverFromDataUrl(storageRoot, epId, record.previewImageDataUrl, 'ep');
+          coverPath = saved.coverPath;
+        } catch {}
+      }
+
+      const finalStat = await fs.promises.stat(finalPath);
+      const probed = await probeMediaMetadata(finalPath);
+      const nowIso = new Date().toISOString();
+      const createdEp = await createPodcastEpisode({
+        id: epId,
+        title,
+        description,
+        hostName: record.hostFullName || actor.fullName || actor.username,
+        episodeNumber: null,
+        seasonNumber: null,
+        categoryId: targetCat.id,
+        tags: ['پخش زنده', targetCat.name].filter(Boolean),
+        filePath: finalPath,
+        coverPath,
+        originalFilename: `${sanitizeFolderSegment(title, 'podcast-live')}.${ext}`,
+        fileSize: finalStat.size,
+        mimeType: getAudioMimeForExtension(ext),
+        extension: ext,
+        durationSeconds: probed.duration || record.durationSeconds || 0,
+        status: 'published',
+        visibility: rawVis,
+        featured: false,
+        allowDownload: true,
+        allowShare: true,
+        playsCount: 0,
+        likesCount: record.likesCount || 0,
+        sharesCount: 0,
+        downloadsCount: 0,
+        listenSecondsTotal: 0,
+        uploadedBy: actor.userId,
+        uploadedByName: actor.fullName || actor.username,
+        uploadedByUsername: actor.username,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      const updatedDto = markLiveStreamPublished(streamId, createdEp.id, 'podcast');
+      if (updatedDto) {
+        broadcastRoomEvent(streamId, { type: 'live:updated', stream: updatedDto });
+        broadcastLobbyEvent('live:updated', updatedDto);
+      }
+
+      addAuditLog({
+        userName: actor.username,
+        userRole: actor.role,
+        category: 'podcasts',
+        action: 'PODCAST_PUBLISHED_FROM_LIVE',
+        target: createdEp.title,
+        status: 'success',
+        ipAddress: actor.clientIp,
+        userAgent: String(req.headers['user-agent'] || ''),
+        details: `انتشار پخش زنده پادکست «${record.title}» به عنوان اپیزود «${createdEp.title}» در کانال «${targetCat.name}»`,
+      }).catch(() => {});
+
+      addMediaUploadAuditLog({
+        mediaType: 'podcast',
+        action: 'uploaded',
+        mediaId: createdEp.id,
+        mediaTitle: createdEp.title,
+        categoryId: targetCat.id,
+        categoryName: targetCat.name,
+        fileName: path.basename(finalPath),
+        extension: ext,
+        mimeType: getAudioMimeForExtension(ext),
+        fileSizeBytes: finalStat.size,
+        status: 'success',
+        visibility: rawVis,
+        uploadedBy: actor.username,
+        userId: actor.userId,
+        userRole: actor.role,
+        clientIp: actor.clientIp,
+        userAgent: String(req.headers['user-agent'] || ''),
+      }).catch(() => {});
+
+      return res.status(201).json({
+        success: true,
+        alreadyPublished: false,
+        itemType: 'podcast',
+        itemId: createdEp.id,
+        itemTitle: createdEp.title,
+        stream: updatedDto || toPublicLiveDto(record),
+      });
+    }
+
+    // Video Live -> Gallery Video
+    const categories = await listAllCategories();
+    const perms = resolveGalleryPermissions(actor, categories);
+    const canManageAll = Boolean(perms.isSuperAdmin || perms.canManageSettings);
+    const canUploadToCat = Boolean(
+      perms.isSuperAdmin ||
+      perms.canUploadToCategoryIds.includes(targetCategoryId)
+    );
+    if (!canManageAll && !(record.hostUserId === actor.userId && canUploadToCat)) {
+      return res.status(403).json({ success: false, error: 'شما مجوز انتشار این پخش زنده در گالری ویدیو را ندارید.' });
+    }
+    const targetCat = categories.find((c) => c.id === targetCategoryId);
+    if (!targetCat) {
+      return res.status(400).json({ success: false, error: 'کانال ویدیوی مقصد یافت نشد.' });
+    }
+    if (!canManageAll && !canUploadToCat) {
+      return res.status(403).json({ success: false, error: 'دسترسی بارگذاری در کانال ویدیوی مقصد ندارید.' });
+    }
+
+    // Idempotency: return existing published video if still present
+    if (record.publishedItemId && record.publishedItemType === 'video') {
+      const existingVid = await getVideoById(record.publishedItemId);
+      if (existingVid) {
+        return res.json({
+          success: true,
+          alreadyPublished: true,
+          itemType: 'video',
+          itemId: existingVid.id,
+          itemTitle: existingVid.title,
+          stream: toPublicLiveDto(record),
+        });
+      }
+    }
+
+    finalizeRecording(streamId);
+    const srcPath = getSafeRecordingPath(record.recordingFileName);
+    if (!record.hasRecording || !srcPath || !fs.existsSync(srcPath)) {
+      return res.status(404).json({
+        success: false,
+        error: 'فایل ویدیویی ضبط‌شده‌ای برای انتشار در گالری یافت نشد.',
+      });
+    }
+    const srcStat = fs.statSync(srcPath);
+    if (srcStat.size <= 1024) {
+      return res.status(400).json({
+        success: false,
+        error: 'حجم فایل ضبط‌شده برای انتشار کافی نیست.',
+      });
+    }
+
+    const settings = await getGallerySettings();
+    const storageRoot = await ensureCategoryDirectory(targetCat.id, categories, settings.storagePath);
+    const vidId = `vid-live-${crypto.randomBytes(6).toString('hex')}`;
+    const ext = srcPath.endsWith('.mp4') ? 'mp4' : 'webm';
+    const storedFilename = `${vidId}.${ext}`;
+    const finalPath = getSafeMediaFilePath(storageRoot, storedFilename);
+    if (!finalPath || !isConfinedPath(storageRoot, finalPath)) {
+      return res.status(400).json({ success: false, error: 'مسیر ذخیره‌سازی ویدیو نامعتبر است.' });
+    }
+
+    await fs.promises.copyFile(srcPath, finalPath);
+    const finalStat = await fs.promises.stat(finalPath);
+    const probed = await probeMediaMetadata(finalPath);
+
+    let thumbnailFilename = '';
+    if (record.previewImageDataUrl) {
+      try {
+        thumbnailFilename = saveVideoCoverDataUrl(storageRoot, vidId, record.previewImageDataUrl);
+      } catch {}
+    }
+    if (!thumbnailFilename) {
+      const autoThumbName = `${vidId}-auto.jpg`;
+      const autoThumbPath = getSafeMediaFilePath(storageRoot, autoThumbName, 'thumbnails');
+      if (autoThumbPath) {
+        const extracted = await extractVideoThumbnail(finalPath, autoThumbPath);
+        if (extracted) {
+          thumbnailFilename = autoThumbName;
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const createdVid = await createVideoRecord({
+      id: vidId,
+      title,
+      description,
+      categoryId: targetCat.id,
+      tags: ['پخش زنده', targetCat.name].filter(Boolean),
+      department: '',
+      speaker: record.hostFullName || actor.fullName || actor.username,
+      visibility: rawVis,
+      status: 'published',
+      featured: false,
+      allowDownload: true,
+      allowShare: true,
+      allowLike: true,
+      originalFilename: `${sanitizeFolderSegment(title, 'live-video')}.${ext}`,
+      storedFilename,
+      storageRoot,
+      thumbnailFilename,
+      mimeType: getMimeForExtension(ext),
+      extension: ext,
+      sizeBytes: finalStat.size,
+      durationSeconds: probed.duration || record.durationSeconds || 0,
+      width: probed.width || 0,
+      height: probed.height || 0,
+      viewsCount: record.totalViews || 0,
+      likesCount: record.likesCount || 0,
+      sharesCount: 0,
+      downloadsCount: 0,
+      watchSecondsTotal: 0,
+      uploadedById: actor.userId,
+      uploadedByName: actor.fullName || actor.username,
+      uploadedByUsername: actor.username,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    const updatedDto = markLiveStreamPublished(streamId, createdVid.id, 'video');
+    if (updatedDto) {
+      broadcastRoomEvent(streamId, { type: 'live:updated', stream: updatedDto });
+      broadcastLobbyEvent('live:updated', updatedDto);
+    }
+
+    addAuditLog({
+      userName: actor.username,
+      userRole: actor.role,
+      category: 'gallery',
+      action: 'VIDEO_PUBLISHED_FROM_LIVE',
+      target: createdVid.title,
+      status: 'success',
+      ipAddress: actor.clientIp,
+      userAgent: String(req.headers['user-agent'] || ''),
+      details: `انتشار پخش زنده «${record.title}» به عنوان ویدیو «${createdVid.title}» در کانال «${targetCat.name}»`,
+    }).catch(() => {});
+
+    addMediaUploadAuditLog({
+      mediaType: 'video',
+      action: 'uploaded',
+      mediaId: createdVid.id,
+      mediaTitle: createdVid.title,
+      categoryId: targetCat.id,
+      categoryName: targetCat.name,
+      fileName: storedFilename,
+      extension: ext,
+      mimeType: getMimeForExtension(ext),
+      fileSizeBytes: finalStat.size,
+      status: 'success',
+      visibility: rawVis,
+      uploadedBy: actor.username,
+      userId: actor.userId,
+      userRole: actor.role,
+      clientIp: actor.clientIp,
+      userAgent: String(req.headers['user-agent'] || ''),
+    }).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      alreadyPublished: false,
+      itemType: 'video',
+      itemId: createdVid.id,
+      itemTitle: createdVid.title,
+      stream: updatedDto || toPublicLiveDto(record),
+    });
+  } catch (err: any) {
+    return res.status(500).json({
+      success: false,
+      error: err?.message || 'خطا در انتشار فایل ضبط‌شده پخش زنده',
+    });
+  }
 });

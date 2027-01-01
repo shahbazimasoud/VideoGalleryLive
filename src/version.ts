@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.34.13';
+export const APP_VERSION = '1.35.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.35.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'انتشار خودکار با یک کلیک پخش زنده به اپیزود پادکست یا ویدیوی گالری',
+    title_en: 'One-Click Publish of Ended Live Broadcasts to Podcast Episodes or Gallery Videos',
+    changes: [
+      'افزودن مسیر سرور POST /api/live/streams/:id/publish با احراز هویت، کنترل مجوز و دامنه کانال، جلوگیری از انتشار تکراری و ثبت گزارش عملیات',
+      'انتشار مستقیم پادکست‌های زنده ضبط‌شده به عنوان اپیزود پادکست با تبدیل به MP3، حفظ کاور و عنوان/توضیحات و استخراج مدت‌زمان صوت',
+      'انتشار مستقیم پخش‌های زنده ویدیویی ضبط‌شده در گالری ویدیو همراه با کاور یا تصویر بندانگشتی خودکار و مشخصات ویدیو',
+      'افزودن دکمه انتشار با یک کلیک در صفحه پایان استودیوی ویدیو و استودیوی پادکست، منوی عملیات جدول مدیریت پخش‌های زنده و نشان «منتشرشده»',
+    ],
+    changes_en: [
+      'Added authenticated POST /api/live/streams/:id/publish endpoint with strict RBAC and channel-scope enforcement, idempotency protection, confined storage paths, and audit logging',
+      'Direct one-click publish of ended live podcasts as Podcast Episodes with MP3 transcoding, cover image preservation, title/description carry-over, and probed audio duration',
+      'Direct one-click publish of ended live video streams to the Video Gallery with cover preservation or automatic thumbnail extraction and probed dimensions/duration',
+      'Added publish buttons to both GoLiveStudioModal and GoLivePodcastStudioModal ended screens, a publish action in LiveManagementTab, and published status badges on table rows',
+    ],
+  },
   {
     version: '1.34.13',
     releaseDate: '2026-12-31',

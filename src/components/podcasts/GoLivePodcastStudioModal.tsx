@@ -26,6 +26,7 @@ import {
   Headphones,
   ImagePlus,
   Trash2,
+  UploadCloud,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
@@ -44,6 +45,7 @@ import {
   LiveStreamDto,
   LiveStreamVisibility,
   MediaDeviceOption,
+  publishLiveStreamApi,
   updateLiveStreamApi,
   WS_BIN_RECORD_CHUNK,
 } from '../../services/liveApi';
@@ -275,6 +277,9 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [localRecordingUrl, setLocalRecordingUrl] = useState<string | null>(null);
   const [recordingExt, setRecordingExt] = useState<'webm' | 'mp4'>('webm');
   const [endingBusy, setEndingBusy] = useState(false);
+  const [publishingBusy, setPublishingBusy] = useState(false);
+  const [publishedEpisodeId, setPublishedEpisodeId] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   // Refs
   const streamRef = useRef<MediaStream | null>(null);
@@ -452,6 +457,9 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     setLikesCount(0);
     setElapsedSeconds(0);
     setMicMuted(false);
+    setPublishingBusy(false);
+    setPublishedEpisodeId(null);
+    setPublishError(null);
     recordedChunksRef.current = [];
     setLoadingChannels(true);
 
@@ -732,6 +740,25 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       setError(err?.message || (isEn ? 'Failed to end broadcast.' : 'خطا در پایان دادن به پخش زنده.'));
     } finally {
       setEndingBusy(false);
+    }
+  };
+
+  const handlePublishToPodcasts = async () => {
+    const targetId = activeStream?.id;
+    if (!targetId || publishingBusy || publishedEpisodeId) return;
+    setPublishingBusy(true);
+    setPublishError(null);
+    try {
+      const res = await publishLiveStreamApi(targetId, { audioFormat: 'mp3' });
+      setPublishedEpisodeId(res.itemId);
+      setActiveStream(res.stream);
+      onStreamEnded?.(res.stream);
+    } catch (err: any) {
+      setPublishError(
+        err?.message || (isEn ? 'Failed to publish podcast episode.' : 'خطا در انتشار اپیزود پادکست.')
+      );
+    } finally {
+      setPublishingBusy(false);
     }
   };
 
@@ -1397,7 +1424,43 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                       />
                     </div>
                   )}
+                  {publishError && (
+                    <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-500 text-xs px-3 py-2">
+                      {publishError}
+                    </div>
+                  )}
+
+                  {publishedEpisodeId && (
+                    <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-500 text-xs font-semibold px-3.5 py-2.5 flex items-center justify-center gap-2">
+                      <Check className="w-4 h-4 shrink-0" />
+                      <span>
+                        {isEn
+                          ? 'Published as an MP3 podcast episode in your channel!'
+                          : 'با موفقیت به عنوان اپیزود MP3 همراه با کاور و توضیحات در کانال پادکست منتشر شد!'}
+                      </span>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-center gap-2">
+                    {activeStream?.id && activeStream?.hasRecording && !publishedEpisodeId && (
+                      <button
+                        type="button"
+                        onClick={() => void handlePublishToPodcasts()}
+                        disabled={publishingBusy}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+                      >
+                        {publishingBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <UploadCloud className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {publishingBusy
+                            ? isEn ? 'Publishing (MP3)...' : 'در حال تبدیل و انتشار...'
+                            : isEn ? 'Publish as Podcast Episode' : 'انتشار به عنوان اپیزود پادکست'}
+                        </span>
+                      </button>
+                    )}
                     {activeStream?.id && activeStream?.hasRecording && (
                       <AudioDownloadFormatMenu
                         streamId={activeStream.id}

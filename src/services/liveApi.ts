@@ -61,6 +61,9 @@ export interface LiveStreamDto {
   hasRecording?: boolean;
   recordingMime?: string | null;
   recordingSizeBytes?: number;
+  publishedItemId?: string | null;
+  publishedItemType?: 'video' | 'podcast' | null;
+  publishedAt?: string | null;
 }
 
 export interface LiveChannelOption {
@@ -391,6 +394,31 @@ export async function finalizeLiveRecordingApi(streamId: string): Promise<{ stre
   const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}/recording/finalize`, {
     method: 'POST',
     headers: authHeaders(true),
+  });
+  return parseJson(res);
+}
+
+export async function publishLiveStreamApi(
+  streamId: string,
+  options?: {
+    title?: string;
+    description?: string;
+    categoryId?: string;
+    visibility?: LiveStreamVisibility;
+    audioFormat?: 'mp3' | 'm4a' | 'webm';
+  }
+): Promise<{
+  success: boolean;
+  alreadyPublished: boolean;
+  itemType: 'video' | 'podcast';
+  itemId: string;
+  itemTitle?: string;
+  stream: LiveStreamDto;
+}> {
+  const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}/publish`, {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify(options || {}),
   });
   return parseJson(res);
 }
