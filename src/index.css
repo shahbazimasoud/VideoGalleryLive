@@ -1742,7 +1742,7 @@
 .theme-light .bg-white\/15:not([id^="nav-btn-"]),
 .theme-light .bg-white\/20:not([id^="nav-btn-"]) {
   background-color: #e2e8f0 !important;
-  color: #0f172a !important;
+  color: #000000 !important;
   border-color: #cbd5e1 !important;
   box-shadow: none !important;
 }
@@ -4257,5 +4257,37 @@ input[type="range"].vg-volume-slider:focus-visible::-moz-range-thumb {
 .theme-light .live-player-ui .text-white .text-black,
 .theme-light .live-player-ui .text-white .text-black span,
 .theme-light .live-player-ui .text-white .text-black svg {
+  color: #000000 !important;
+}
+
+/* Panel-wide Light Mode: overlays converted to light gray (bg-white/10..20 everywhere,
+   and bg-black/40..90 outside .live-player-ui / terminals / racks / fixed backdrops)
+   must ALWAYS render crisp black text and neutral icons (never white-on-light). */
+.theme-light :is(.bg-white\/10, .bg-white\/15, .bg-white\/20):not(.w-px):not(.h-px):not([id^="nav-btn-"]):not(.fixed.bottom-6 *),
+.theme-light :is(.bg-white\/10, .bg-white\/15, .bg-white\/20):not(.w-px):not(.h-px):not([id^="nav-btn-"]):not(.fixed.bottom-6 *).text-white,
+.theme-light :is(.bg-white\/10, .bg-white\/15, .bg-white\/20):not(.w-px):not(.h-px):not([id^="nav-btn-"]):not(.fixed.bottom-6 *) :is(span, p, div, label, h1, h2, h3, h4, h5, h6, .text-white, .text-zinc-100, .text-zinc-200, .text-zinc-300, .text-slate-100, .text-slate-200, .text-slate-300):not([class*="bg-rose-"]):not([class*="bg-emerald-"]):not([class*="bg-violet-"]):not([class*="bg-blue-"]):not([class*="bg-amber-"]):not([class*="bg-sky-"]):not([class*="bg-indigo-"]):not([class*="bg-cyan-"]),
+.theme-light :is(.bg-white\/10, .bg-white\/15, .bg-white\/20):not(.w-px):not(.h-px):not([id^="nav-btn-"]):not(.fixed.bottom-6 *) svg:not([class*="text-rose-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]):not([class*="text-violet-"]):not([class*="text-sky-"]):not([class*="text-blue-"]):not([class*="text-cyan-"]):not([class*="text-indigo-"]),
+.theme-light .podcast-stage-ui :is(.bg-white\/10, .bg-white\/15, .bg-white\/20).text-white,
+.theme-light .podcast-stage-ui .text-white :is(.bg-white\/10, .bg-white\/15, .bg-white\/20),
+.theme-light .podcast-stage-ui .text-white :is(.bg-white\/10, .bg-white\/15, .bg-white\/20) :is(span, p, div, label, .text-white),
+.theme-light .podcast-stage-ui .text-white :is(.bg-white\/10, .bg-white\/15, .bg-white\/20) svg:not([class*="text-rose-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]):not([class*="text-violet-"]):not([class*="text-sky-"]):not([class*="text-blue-"]):not([class*="text-cyan-"]):not([class*="text-indigo-"]),
+.theme-light .live-player-ui :is(.bg-white\/10, .bg-white\/15, .bg-white\/20).text-white,
+.theme-light .live-player-ui .text-white :is(.bg-white\/10, .bg-white\/15, .bg-white\/20),
+.theme-light .live-player-ui .text-white :is(.bg-white\/10, .bg-white\/15, .bg-white\/20) :is(span, p, div, label, .text-white),
+.theme-light .live-player-ui .text-white :is(.bg-white\/10, .bg-white\/15, .bg-white\/20) svg:not([class*="text-rose-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]):not([class*="text-violet-"]):not([class*="text-sky-"]):not([class*="text-blue-"]):not([class*="text-cyan-"]):not([class*="text-indigo-"]) {
+  color: #000000 !important;
+}
+
+.theme-light .podcast-stage-ui :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:hover),
+.theme-light .podcast-stage-ui :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90).text-white:not(:hover),
+.theme-light .podcast-stage-ui .text-white :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:hover),
+.theme-light .podcast-stage-ui .text-white :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:hover) :is(span, p, div, label, .text-white),
+.theme-light .podcast-stage-ui .text-white :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:hover) svg:not([class*="text-rose-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]):not([class*="text-violet-"]):not([class*="text-sky-"]):not([class*="text-blue-"]):not([class*="text-cyan-"]):not([class*="text-indigo-"]),
+.theme-light :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:where([class*="fixed"], [class*="backdrop"], [class*="inset-0"], pre, .cisco-terminal-screen, .switch-faceplate-chassis, .switch-faceplate-chassis *, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .live-player-ui, .live-player-ui *, :hover)) :is(span, p, label, .text-white, .text-zinc-100, .text-zinc-200, .text-zinc-300, .text-slate-100, .text-slate-200, .text-slate-300):not([class*="bg-rose-"]):not([class*="bg-emerald-"]):not([class*="bg-violet-"]):not([class*="bg-blue-"]):not([class*="bg-amber-"]):not([class*="bg-sky-"]):not([class*="bg-indigo-"]):not([class*="bg-cyan-"]),
+.theme-light :is(.bg-black\/40, .bg-black\/50, .bg-black\/60, .bg-black\/70, .bg-black\/80, .bg-black\/90):not(:where([class*="fixed"], [class*="backdrop"], [class*="inset-0"], pre, .cisco-terminal-screen, .switch-faceplate-chassis, .switch-faceplate-chassis *, .rack-cabinet-dark, .rack-cabinet-dark *, .tower-cabinet-dark, .tower-cabinet-dark *, .dark-terminal-box, .guac-rdp-stage, .template-code-preview, .live-player-ui, .live-player-ui *, :hover)) svg:not([class*="text-rose-"]):not([class*="text-emerald-"]):not([class*="text-amber-"]):not([class*="text-violet-"]):not([class*="text-sky-"]):not([class*="text-blue-"]):not([class*="text-cyan-"]):not([class*="text-indigo-"]) {
+  color: #000000 !important;
+}
+
+.theme-light :is(.bg-white\/5, .bg-white\/\[0\.02\], .bg-white\/\[0\.03\], .bg-white\/\[0\.04\], .bg-white\/\[0\.06\], .bg-white\/\[0\.08\]):not(.fixed.bottom-6 *) > :is(.text-white, .text-zinc-100, .text-zinc-200, .text-zinc-300, .text-slate-100, .text-slate-200, .text-slate-300):not([class*="bg-rose-"]):not([class*="bg-emerald-"]):not([class*="bg-violet-"]):not([class*="bg-blue-"]):not([class*="bg-amber-"]):not([class*="bg-sky-"]):not([class*="bg-indigo-"]):not([class*="bg-cyan-"]) {
   color: #000000 !important;
 }

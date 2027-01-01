@@ -10,9 +10,24 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.43.1';
+export const APP_VERSION = '1.43.2';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.43.2',
+    releaseDate: '2027-01-01',
+    type: 'patch',
+    title: 'اصلاح رنگ مشکی متون روی اورلی‌های روشن در تم لایت کل پنل',
+    title_en: 'Fix Black Text on Light Translucent Overlays Across Panel in Light Mode',
+    changes: [
+      'رفع ریشه‌ای تداخل CSS در تم روشن که باعث نمایش متن سفید روی اورلی‌های روشن (bg-white/10..20 و bg-black/40..90 تبدیل‌شده به خاکستری روشن) در مودال استودیوی پخش زنده پادکست، ویدیو، پخش‌کننده بازپخش و کل پنل می‌شد',
+      'تضمین نمایش مشکی و خوانای متون و آیکون‌های خنثی روی تمامی اورلی‌های روشن در تم لایت با حفظ رنگ آیکون‌های وضعیتی، دکمه‌های رنگی و نوار داک پایین',
+    ],
+    changes_en: [
+      'Fixed light-mode CSS specificity conflicts that caused white text on light-converted translucent overlays (bg-white/10..20 and light-converted bg-black/40..90) in the live podcast studio, video live studio, replay player, and across the entire panel',
+      'Ensured crisp black text and neutral icons on all light overlays in light mode while preserving semantic icon accents, solid-color action buttons, and bottom dock styling',
+    ],
+  },
   {
     version: '1.43.1',
     releaseDate: '2027-01-01',
