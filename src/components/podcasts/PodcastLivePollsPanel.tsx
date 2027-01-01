@@ -11,6 +11,8 @@ import {
   ChevronUp,
   Trophy,
   AlertTriangle,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { LivePollDto } from '../../services/liveApi';
 
@@ -22,7 +24,7 @@ interface PodcastLivePollsPanelProps {
   isLive: boolean;
   pollError?: string | null;
   onClearError?: () => void;
-  onCreatePoll: (question: string, options: string[]) => void;
+  onCreatePoll: (question: string, options: string[], showResultsLive: boolean) => void;
   onClosePoll: (pollId: string) => void;
   onDeletePoll: (pollId: string) => void;
 }
@@ -48,6 +50,7 @@ export const PodcastLivePollsPanel: React.FC<PodcastLivePollsPanelProps> = ({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState<string[]>(['', '']);
+  const [showResultsLive, setShowResultsLive] = useState(true);
   const [localError, setLocalError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -68,6 +71,7 @@ export const PodcastLivePollsPanel: React.FC<PodcastLivePollsPanelProps> = ({
   const resetForm = () => {
     setQuestion('');
     setOptions(['', '']);
+    setShowResultsLive(true);
     setLocalError(null);
     onClearError?.();
   };
@@ -112,7 +116,7 @@ export const PodcastLivePollsPanel: React.FC<PodcastLivePollsPanelProps> = ({
     }
     setLocalError(null);
     onClearError?.();
-    onCreatePoll(cleanQ, cleanOpts);
+    onCreatePoll(cleanQ, cleanOpts, showResultsLive);
     resetForm();
     setComposerOpen(false);
   };
@@ -158,6 +162,31 @@ export const PodcastLivePollsPanel: React.FC<PodcastLivePollsPanelProps> = ({
               <span className={`text-[10px] font-semibold tabular-nums ${mutedText}`}>
                 {formatNum(poll.totalVotes)} {isEn ? (poll.totalVotes === 1 ? 'vote' : 'votes') : 'رأی'}
               </span>
+              {isActive && (
+                poll.showResultsLive === false ? (
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border ${
+                      isLightMode
+                        ? 'bg-amber-50 border-amber-200 text-amber-700'
+                        : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                    }`}
+                  >
+                    <EyeOff className="w-2.5 h-2.5" />
+                    <span>{isEn ? 'Hidden until close' : 'مخفی تا بستن'}</span>
+                  </span>
+                ) : (
+                  <span
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold border ${
+                      isLightMode
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                        : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                    }`}
+                  >
+                    <Eye className="w-2.5 h-2.5" />
+                    <span>{isEn ? 'Visible live' : 'نمایش زنده درصد'}</span>
+                  </span>
+                )
+              )}
             </div>
             <p className="text-xs font-bold leading-snug break-words">{poll.question}</p>
           </div>
@@ -449,6 +478,67 @@ export const PodcastLivePollsPanel: React.FC<PodcastLivePollsPanelProps> = ({
               </div>
             ))}
           </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showResultsLive}
+            onClick={() => setShowResultsLive((v) => !v)}
+            className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border text-start transition cursor-pointer ${
+              showResultsLive
+                ? isLightMode
+                  ? 'bg-emerald-50/70 border-emerald-200 text-slate-900'
+                  : 'bg-emerald-500/10 border-emerald-500/30 text-zinc-100'
+                : isLightMode
+                ? 'bg-amber-50/70 border-amber-200 text-slate-900'
+                : 'bg-amber-500/10 border-amber-500/30 text-zinc-100'
+            }`}
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                {showResultsLive ? (
+                  <Eye className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                )}
+                <span>
+                  {isEn
+                    ? 'Show percentages to listeners live'
+                    : 'نمایش درصد انتخاب‌ها برای کاربران حین رأی‌گیری'}
+                </span>
+              </div>
+              <p className={`text-[10px] leading-relaxed ${mutedText}`}>
+                {showResultsLive
+                  ? isEn
+                    ? 'Listeners see live percentages immediately after voting.'
+                    : 'شنوندگان بلافاصله پس از رأی دادن، درصد گزینه‌ها را می‌بینند.'
+                  : isEn
+                  ? 'Hidden while voting — results reveal automatically once you close the poll.'
+                  : 'تا زمان باز بودن نظرسنجی فقط شما نتایج را می‌بینید؛ با بستن نظرسنجی برای همه نمایش داده می‌شود.'}
+              </p>
+            </div>
+            <span
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                showResultsLive
+                  ? 'bg-emerald-500'
+                  : isLightMode
+                  ? 'bg-slate-300'
+                  : 'bg-white/20'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                  showResultsLive
+                    ? isRtl
+                      ? '-translate-x-5'
+                      : 'translate-x-5'
+                    : isRtl
+                    ? '-translate-x-0.5'
+                    : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+          </button>
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <button

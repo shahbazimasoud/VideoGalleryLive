@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.45.0';
+export const APP_VERSION = '1.46.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.46.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'افزودن کنترل نمایش یا مخفی‌سازی درصد آرای نظرسنجی زنده تا زمان بستن نظرسنجی',
+    title_en: 'Add Show/Hide Live Poll Results Toggle Until Poll Closes',
+    changes: [
+      'افزودن سوییچ «نمایش درصد آرا به کاربران حین رأی‌گیری» در فرم ساخت نظرسنجی استودیوی پخش زنده پادکست',
+      'اعمال مخفی‌سازی سرور-محور روی تعداد رأی و درصد گزینه‌ها برای شنوندگان هنگام فعال بودن نظرسنجی با حالت مخفی (مجری همچنان آمار لحظه‌ای را می‌بیند)',
+      'نمایش فقط گزینه انتخابی کاربر و پیام «نتایج پس از بستن نظرسنجی نمایش داده می‌شود» تا زمان بستن نظرسنجی توسط مجری یا پایان پخش زنده',
+      'آشکارسازی خودکار نتایج واقعی، درصدها و گزینه برتر برای همه کاربران بلافاصله پس از بستن نظرسنجی',
+    ],
+    changes_en: [
+      'Added a toggle in the Podcast Live Studio poll composer to choose whether choice percentages are visible to listeners during active voting or hidden until the poll closes',
+      'Enforced server-side masking of option vote counts and percentages for public viewers while a hidden-results poll is active (the host continues to see real-time stats)',
+      'Updated the listener poll card to show only the user\'s saved choice with a clear reveal-on-close notice when results are hidden',
+      'Automatically revealed final real vote counts, percentages, and the winning option to everyone as soon as the host closes the poll or the stream ends',
+    ],
+  },
   {
     version: '1.45.0',
     releaseDate: '2027-01-01',

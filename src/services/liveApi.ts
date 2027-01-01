@@ -61,6 +61,8 @@ export interface LivePollDto {
   question: string;
   options: LivePollOptionDto[];
   status: 'active' | 'closed';
+  showResultsLive?: boolean;
+  resultsHidden?: boolean;
   totalVotes: number;
   createdAt: string;
   closedAt: string | null;

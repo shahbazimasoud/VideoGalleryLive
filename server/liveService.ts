@@ -47,6 +47,7 @@ export interface LivePollRecord {
   question: string;
   options: LivePollOption[];
   status: 'active' | 'closed';
+  showResultsLive?: boolean;
   totalVotes: number;
   createdAt: string;
   closedAt: string | null;
@@ -67,6 +68,8 @@ export interface LivePollPublicDto {
   question: string;
   options: LivePollPublicOptionDto[];
   status: 'active' | 'closed';
+  showResultsLive: boolean;
+  resultsHidden: boolean;
   totalVotes: number;
   createdAt: string;
   closedAt: string | null;
@@ -1359,6 +1362,7 @@ function sanitizePersistedPolls(
       question,
       options,
       status,
+      showResultsLive: p.showResultsLive !== false,
       totalVotes,
       createdAt: typeof p.createdAt === 'string' && p.createdAt ? p.createdAt : nowIso,
       closedAt,
@@ -1401,8 +1405,11 @@ export function computePollVoterKey(opts: {
 
 export function toPublicPoll(
   poll: LivePollRecord,
-  voterKey?: string | null
+  voterKey?: string | null,
+  opts?: { isHost?: boolean }
 ): LivePollPublicDto {
+  const showResultsLive = poll.showResultsLive !== false;
+  const shouldRevealResults = opts?.isHost === true || poll.status === 'closed' || showResultsLive;
   const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
   const myOptionId =
     voterKey && isSafeRecordKey(voterKey) && Object.prototype.hasOwnProperty.call(poll.votesByActor, voterKey)
@@ -1415,10 +1422,12 @@ export function toPublicPoll(
     options: poll.options.map((o) => ({
       id: o.id,
       text: o.text,
-      votes: o.votes,
-      percentage: totalVotes > 0 ? Math.round((o.votes / totalVotes) * 100) : 0,
+      votes: shouldRevealResults ? o.votes : 0,
+      percentage: shouldRevealResults && totalVotes > 0 ? Math.round((o.votes / totalVotes) * 100) : 0,
     })),
     status: poll.status,
+    showResultsLive,
+    resultsHidden: !shouldRevealResults,
     totalVotes,
     createdAt: poll.createdAt,
     closedAt: poll.closedAt,
@@ -1428,18 +1437,25 @@ export function toPublicPoll(
 
 export function serializeStreamPolls(
   record: LiveStreamRecord,
-  voterKey?: string | null
+  voterKey?: string | null,
+  opts?: { isHost?: boolean }
 ): LivePollPublicDto[] {
   if (!Array.isArray(record.polls)) return [];
-  return record.polls.map((p) => toPublicPoll(p, voterKey));
+  return record.polls.map((p) => toPublicPoll(p, voterKey, opts));
 }
 
 export function createStreamPoll(
   streamId: string,
   rawQuestion: unknown,
-  rawOptions: unknown
+  rawOptions: unknown,
+  rawShowResultsLive?: unknown
 ):
-  | { ok: true; poll: LivePollPublicDto; closedPolls: LivePollPublicDto[] }
+  | {
+      ok: true;
+      hostPoll: LivePollPublicDto;
+      publicPoll: LivePollPublicDto;
+      closedPolls: LivePollPublicDto[];
+    }
   | { ok: false; errorFa: string; errorEn: string } {
   const record = streamsMap.get(streamId);
   if (!record || record.status !== 'live') {
@@ -1501,12 +1517,15 @@ export function createStreamPoll(
   if (!Array.isArray(record.polls)) record.polls = [];
   const closedRaw = closeActivePollsOnRecord(record);
 
+  const showResultsLive = rawShowResultsLive !== false;
+
   const poll: LivePollRecord = {
     id: `poll-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
     streamId,
     question,
     options,
     status: 'active',
+    showResultsLive,
     totalVotes: 0,
     createdAt: new Date().toISOString(),
     closedAt: null,
@@ -1522,8 +1541,9 @@ export function createStreamPoll(
 
   return {
     ok: true,
-    poll: toPublicPoll(poll, null),
-    closedPolls: closedRaw.map((p) => toPublicPoll(p, null)),
+    hostPoll: toPublicPoll(poll, null, { isHost: true }),
+    publicPoll: toPublicPoll(poll, null, { isHost: false }),
+    closedPolls: closedRaw.map((p) => toPublicPoll(p, null, { isHost: true })),
   };
 }
 
@@ -1533,7 +1553,13 @@ export function voteStreamPoll(
   optionId: string,
   voterKey: string
 ):
-  | { ok: true; poll: LivePollPublicDto; alreadyVoted: boolean; myOptionId: string }
+  | {
+      ok: true;
+      hostPoll: LivePollPublicDto;
+      publicPoll: LivePollPublicDto;
+      alreadyVoted: boolean;
+      myOptionId: string;
+    }
   | { ok: false; errorFa: string; errorEn: string } {
   const record = streamsMap.get(streamId);
   if (!record || record.status !== 'live') {
@@ -1576,7 +1602,8 @@ export function voteStreamPoll(
     const existingOptId = poll.votesByActor[voterKey];
     return {
       ok: true,
-      poll: toPublicPoll(poll, voterKey),
+      hostPoll: toPublicPoll(poll, null, { isHost: true }),
+      publicPoll: toPublicPoll(poll, voterKey, { isHost: false }),
       alreadyVoted: true,
       myOptionId: existingOptId,
     };
@@ -1597,7 +1624,8 @@ export function voteStreamPoll(
 
   return {
     ok: true,
-    poll: toPublicPoll(poll, voterKey),
+    hostPoll: toPublicPoll(poll, null, { isHost: true }),
+    publicPoll: toPublicPoll(poll, null, { isHost: false }),
     alreadyVoted: false,
     myOptionId: option.id,
   };

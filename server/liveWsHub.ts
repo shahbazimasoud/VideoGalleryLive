@@ -657,7 +657,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           viewerIds: Array.from(room.viewers.keys()),
           listeners: serializeRoomListeners(room),
           cohosts: serializeCoHosts(room),
-          polls: serializeStreamPolls(record, null),
+          polls: serializeStreamPolls(record, null, { isHost: true }),
           // Broadcaster studio is authenticated host: receives comments including IP
           chatMessages: record.chatMessages.slice(-100),
           relayActive: countRelaySubscribers(room) > 0,
@@ -884,7 +884,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           viewerIp: ws.clientIp || '127.0.0.1',
           stream: dto,
           cohosts: serializeCoHosts(room),
-          polls: serializeStreamPolls(record, voterKey),
+          polls: serializeStreamPolls(record, voterKey, { isHost: false }),
           // Never expose commenter IP addresses to public viewers
           chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
         });
@@ -1333,7 +1333,12 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (ws.role !== 'broadcaster' || !ws.streamId) return;
         const room = getRoom(ws.streamId);
         if (!room || room.broadcasterWs !== ws) return;
-        const res = createStreamPoll(ws.streamId, msg?.question, msg?.options);
+        const res = createStreamPoll(
+          ws.streamId,
+          msg?.question,
+          msg?.options,
+          msg?.showResultsLive
+        );
         if ('errorFa' in res) {
           safeSend(ws, {
             type: 'poll:error',
@@ -1350,11 +1355,20 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
             poll: closed,
           });
         }
-        broadcastRoomEvent(ws.streamId, {
-          type: 'poll:created',
-          streamId: ws.streamId,
-          poll: res.poll,
-        });
+        if (room.broadcasterWs && room.broadcasterWs.readyState === WebSocket.OPEN) {
+          safeSend(room.broadcasterWs, {
+            type: 'poll:created',
+            streamId: ws.streamId,
+            poll: res.hostPoll,
+          });
+        }
+        for (const viewer of room.viewers.values()) {
+          safeSend(viewer.ws, {
+            type: 'poll:created',
+            streamId: ws.streamId,
+            poll: res.publicPoll,
+          });
+        }
         return;
       }
 
@@ -1432,12 +1446,22 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           alreadyVoted: res.alreadyVoted,
         });
         if (!res.alreadyVoted) {
-          // Strip per-voter choice before broadcasting aggregate results to the entire room
-          broadcastRoomEvent(ws.streamId, {
-            type: 'poll:updated',
-            streamId: ws.streamId,
-            poll: { ...res.poll, myOptionId: null },
-          });
+          // Broadcaster always sees live counts/percentages; listeners only see them when showResultsLive is true (until closed)
+          if (room.broadcasterWs && room.broadcasterWs.readyState === WebSocket.OPEN) {
+            safeSend(room.broadcasterWs, {
+              type: 'poll:updated',
+              streamId: ws.streamId,
+              poll: res.hostPoll,
+            });
+          }
+          const viewerPayload = { ...res.publicPoll, myOptionId: null };
+          for (const v of room.viewers.values()) {
+            safeSend(v.ws, {
+              type: 'poll:updated',
+              streamId: ws.streamId,
+              poll: viewerPayload,
+            });
+          }
         }
         return;
       }

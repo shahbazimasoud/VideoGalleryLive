@@ -1297,9 +1297,9 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   }, []);
 
   const handleCreatePoll = useCallback(
-    (question: string, options: string[]) => {
+    (question: string, options: string[], showResultsLive: boolean) => {
       setPollError(null);
-      handleSendHostWs({ type: 'host:poll_create', question, options });
+      handleSendHostWs({ type: 'host:poll_create', question, options, showResultsLive });
     },
     [handleSendHostWs]
   );

@@ -9,6 +9,7 @@ import {
   Trophy,
   Loader2,
   AlertTriangle,
+  EyeOff,
 } from 'lucide-react';
 import { LivePollDto } from '../../services/liveApi';
 
@@ -68,7 +69,8 @@ export const ListenerLivePollCard: React.FC<ListenerLivePollCardProps> = ({
   const renderPoll = (poll: LivePollDto, compact = false) => {
     const isActive = poll.status === 'active' && isStreamLive;
     const hasVoted = Boolean(poll.myOptionId);
-    const showResults = !isActive || hasVoted;
+    const isResultsHidden = isActive && (poll.resultsHidden === true || poll.showResultsLive === false);
+    const showResults = !isResultsHidden && (!isActive || hasVoted);
     const maxVotes = poll.options.reduce((m, o) => Math.max(m, o.votes), 0);
     const hasWinner = maxVotes > 0;
 
@@ -106,6 +108,18 @@ export const ListenerLivePollCard: React.FC<ListenerLivePollCardProps> = ({
               <span className={`text-[11px] font-semibold tabular-nums ${mutedText}`}>
                 {formatNum(poll.totalVotes)} {isEn ? (poll.totalVotes === 1 ? 'vote' : 'votes') : 'رأی'}
               </span>
+              {isResultsHidden && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                    isLightMode
+                      ? 'bg-amber-50 border-amber-200 text-amber-700'
+                      : 'bg-amber-500/15 border-amber-500/30 text-amber-300'
+                  }`}
+                >
+                  <EyeOff className="w-2.5 h-2.5" />
+                  <span>{isEn ? 'Results on close' : 'نتایج پس از بستن'}</span>
+                </span>
+              )}
               {hasVoted && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 text-[10px] font-bold">
                   <CheckCircle2 className="w-2.5 h-2.5" />
@@ -140,7 +154,7 @@ export const ListenerLivePollCard: React.FC<ListenerLivePollCardProps> = ({
               const isLeading = showResults && hasWinner && opt.votes === maxVotes;
               const isBusy = votingOptionKey === `${poll.id}:${opt.id}`;
 
-              if (!showResults) {
+              if (!hasVoted && isActive) {
                 return (
                   <button
                     key={opt.id}
@@ -164,6 +178,33 @@ export const ListenerLivePollCard: React.FC<ListenerLivePollCardProps> = ({
                       />
                     )}
                   </button>
+                );
+              }
+
+              if (isResultsHidden && hasVoted) {
+                return (
+                  <div
+                    key={opt.id}
+                    className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                      isMine
+                        ? isLightMode
+                          ? 'border-violet-500 bg-violet-50/70 text-slate-900'
+                          : 'border-violet-400/70 bg-violet-500/15 text-zinc-100'
+                        : isLightMode
+                        ? 'border-slate-200 bg-slate-50/70 text-slate-600'
+                        : 'border-white/10 bg-white/[0.03] text-zinc-400'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0 font-semibold">
+                      {isMine && <CheckCircle2 className="w-3.5 h-3.5 text-violet-500 shrink-0" />}
+                      <span className="truncate">{opt.text}</span>
+                    </span>
+                    {isMine && (
+                      <span className="px-1.5 py-0.5 rounded bg-violet-600 text-white text-[9px] font-bold shrink-0">
+                        {isEn ? 'Your vote' : 'رأی شما'}
+                      </span>
+                    )}
+                  </div>
                 );
               }
 
@@ -226,10 +267,30 @@ export const ListenerLivePollCard: React.FC<ListenerLivePollCardProps> = ({
             })}
             {!compact && isActive && !hasVoted && (
               <p className={`text-[10px] pt-0.5 ${mutedText}`}>
-                {isEn
+                {isResultsHidden
+                  ? isEn
+                    ? 'Tap an option to vote. Percentages will be revealed once the host closes the poll.'
+                    : 'برای ثبت رأی روی یکی از گزینه‌ها بزنید. درصد نتایج پس از بستن نظرسنجی نمایش داده می‌شود.'
+                  : isEn
                   ? 'Tap an option to cast your vote and see live results instantly.'
                   : 'برای ثبت رأی و دیدن نتیجه لحظه‌ای روی یکی از گزینه‌ها بزنید.'}
               </p>
+            )}
+            {!compact && isActive && hasVoted && isResultsHidden && (
+              <div
+                className={`px-2.5 py-1.5 rounded-lg border text-[10px] font-medium flex items-center gap-1.5 ${
+                  isLightMode
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-amber-500/10 border-amber-500/25 text-amber-300'
+                }`}
+              >
+                <EyeOff className="w-3 h-3 shrink-0" />
+                <span>
+                  {isEn
+                    ? 'Your vote is saved. Results will appear here once the host closes this poll.'
+                    : 'رأی شما ثبت شد. نتایج و درصدها پس از بستن نظرسنجی توسط میزبان نمایش داده می‌شود.'}
+                </span>
+              </div>
             )}
           </div>
         )}
