@@ -54,7 +54,7 @@ import {
   updateLiveStreamMeta,
   validateFutureScheduledIso,
 } from './liveService';
-import { broadcastLobbyDeleted, broadcastLobbyEvent, broadcastRoomEvent, notifyStreamEnded } from './liveWsHub';
+import { broadcastLobbyDeleted, broadcastLobbyEvent, broadcastRoomEvent, clearPendingGuestRequests, notifyStreamEnded } from './liveWsHub';
 
 export const liveRouter = Router();
 
@@ -753,6 +753,7 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
         allowChat: req.body?.allowChat !== false,
         allowLikes: req.body?.allowLikes !== false,
         allowReactions: req.body?.allowReactions !== false,
+        allowGuestRequests: req.body?.allowGuestRequests !== false,
         allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
         qualityPreset: req.body?.qualityPreset,
         deviceType: req.body?.deviceType,
@@ -793,6 +794,7 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
       allowChat: req.body?.allowChat !== false,
       allowLikes: req.body?.allowLikes !== false,
       allowReactions: req.body?.allowReactions !== false,
+      allowGuestRequests: req.body?.allowGuestRequests !== false,
       allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
       qualityPreset: req.body?.qualityPreset,
       deviceType: req.body?.deviceType,
@@ -895,6 +897,7 @@ liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
     allowChat: typeof req.body?.allowChat === 'boolean' ? req.body.allowChat : undefined,
     allowLikes: typeof req.body?.allowLikes === 'boolean' ? req.body.allowLikes : undefined,
     allowReactions: typeof req.body?.allowReactions === 'boolean' ? req.body.allowReactions : undefined,
+    allowGuestRequests: typeof req.body?.allowGuestRequests === 'boolean' ? req.body.allowGuestRequests : undefined,
     allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
     showOnHome: typeof req.body?.showOnHome === 'boolean' ? req.body.showOnHome : undefined,
     visibility:
@@ -907,6 +910,9 @@ liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
   });
 
   if (updated) {
+    if (req.body?.allowGuestRequests === false) {
+      clearPendingGuestRequests(streamId);
+    }
     broadcastRoomEvent(streamId, { type: 'live:updated', stream: updated });
     broadcastLobbyEvent('live:updated', updated);
   }

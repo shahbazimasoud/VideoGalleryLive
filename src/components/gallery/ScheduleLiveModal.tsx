@@ -105,6 +105,7 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
   const [leadMinutes, setLeadMinutes] = useState(15);
   const [visibility, setVisibility] = useState<LiveStreamVisibility>('public');
   const [showOnHome, setShowOnHome] = useState(true);
+  const [allowGuestRequests, setAllowGuestRequests] = useState(true);
   const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +120,7 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
     setLeadMinutes(15);
     setVisibility('public');
     setShowOnHome(true);
+    setAllowGuestRequests(true);
     setCoverDataUrl(null);
     setLoadingChannels(true);
     fetchLiveChannels(kind)
@@ -184,6 +186,7 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
         categoryId,
         visibility,
         showOnHome,
+        ...(isPodcast ? { allowGuestRequests } : {}),
         previewImageDataUrl: coverDataUrl,
         scheduledFor: new Date(ms).toISOString(),
         reminderLeadMinutes: leadMinutes,
@@ -418,15 +421,28 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
               />
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showOnHome}
-                onChange={(e) => setShowOnHome(e.target.checked)}
-                className={`w-4 h-4 rounded ${isPodcast ? 'accent-violet-600' : 'accent-rose-600'}`}
-              />
-              <span>{isEn ? 'Show on Homepage' : 'نمایش در صفحه اصلی'}</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showOnHome}
+                  onChange={(e) => setShowOnHome(e.target.checked)}
+                  className={`w-4 h-4 rounded ${isPodcast ? 'accent-violet-600' : 'accent-rose-600'}`}
+                />
+                <span>{isEn ? 'Show on Homepage' : 'نمایش در صفحه اصلی'}</span>
+              </label>
+              {isPodcast && (
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowGuestRequests}
+                    onChange={(e) => setAllowGuestRequests(e.target.checked)}
+                    className="w-4 h-4 rounded accent-violet-600"
+                  />
+                  <span>{isEn ? 'Allow Guest Mic Requests' : 'مجوز درخواست میکروفون'}</span>
+                </label>
+              )}
+            </div>
           </div>
 
           <div className="pt-2 flex items-center justify-end gap-2">

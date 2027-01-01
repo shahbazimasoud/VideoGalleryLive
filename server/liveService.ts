@@ -52,6 +52,7 @@ export interface LiveStreamRecord {
   allowChat: boolean;
   allowLikes: boolean;
   allowReactions: boolean;
+  allowGuestRequests?: boolean;
   allowedReactions: string[];
   qualityPreset: '720p' | '480p' | '360p';
   deviceType: 'mobile' | 'desktop' | 'unknown';
@@ -95,6 +96,7 @@ export interface LiveStreamPublicDto {
   allowChat: boolean;
   allowLikes: boolean;
   allowReactions: boolean;
+  allowGuestRequests: boolean;
   allowedReactions: string[];
   qualityPreset: '720p' | '480p' | '360p';
   deviceType: 'mobile' | 'desktop' | 'unknown';
@@ -563,6 +565,7 @@ export function initLiveStreams(): void {
           streamKind: item.streamKind === 'podcast' ? 'podcast' : 'video',
           showOnHome: item.showOnHome !== false,
           allowReactions: item.allowReactions !== false,
+          allowGuestRequests: item.allowGuestRequests !== false,
           allowedReactions: sanitizeAllowedReactions(item.allowedReactions),
           hasRecording: hasRec,
           recordingFileName: hasRec ? item.recordingFileName : null,
@@ -659,6 +662,7 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     allowChat: record.allowChat,
     allowLikes: record.allowLikes,
     allowReactions: record.allowReactions !== false,
+    allowGuestRequests: record.allowGuestRequests !== false,
     allowedReactions: sanitizeAllowedReactions(record.allowedReactions),
     qualityPreset: record.qualityPreset,
     deviceType: record.deviceType,
@@ -741,6 +745,7 @@ export function createLiveStream(input: {
   allowChat?: boolean;
   allowLikes?: boolean;
   allowReactions?: boolean;
+  allowGuestRequests?: boolean;
   allowedReactions?: string[];
   qualityPreset?: '720p' | '480p' | '360p';
   deviceType?: 'mobile' | 'desktop' | 'unknown';
@@ -773,6 +778,7 @@ export function createLiveStream(input: {
     allowChat: input.allowChat !== false,
     allowLikes: input.allowLikes !== false,
     allowReactions: input.allowReactions !== false,
+    allowGuestRequests: input.allowGuestRequests !== false,
     allowedReactions: sanitizeAllowedReactions(input.allowedReactions),
     qualityPreset: quality,
     deviceType,
@@ -841,6 +847,7 @@ export function createScheduledLiveStream(input: {
   allowChat?: boolean;
   allowLikes?: boolean;
   allowReactions?: boolean;
+  allowGuestRequests?: boolean;
   allowedReactions?: string[];
   qualityPreset?: '720p' | '480p' | '360p';
   deviceType?: 'mobile' | 'desktop' | 'unknown';
@@ -873,6 +880,7 @@ export function createScheduledLiveStream(input: {
     allowChat: input.allowChat !== false,
     allowLikes: input.allowLikes !== false,
     allowReactions: input.allowReactions !== false,
+    allowGuestRequests: input.allowGuestRequests !== false,
     allowedReactions: sanitizeAllowedReactions(input.allowedReactions),
     qualityPreset: quality,
     deviceType,
@@ -1095,6 +1103,7 @@ export function updateLiveStreamMeta(
     allowChat?: boolean;
     allowLikes?: boolean;
     allowReactions?: boolean;
+    allowGuestRequests?: boolean;
     allowedReactions?: string[];
     showOnHome?: boolean;
     visibility?: LiveStreamVisibility;
@@ -1114,6 +1123,7 @@ export function updateLiveStreamMeta(
   if (typeof patch.allowChat === 'boolean') record.allowChat = patch.allowChat;
   if (typeof patch.allowLikes === 'boolean') record.allowLikes = patch.allowLikes;
   if (typeof patch.allowReactions === 'boolean') record.allowReactions = patch.allowReactions;
+  if (typeof patch.allowGuestRequests === 'boolean') record.allowGuestRequests = patch.allowGuestRequests;
   if (Array.isArray(patch.allowedReactions)) {
     record.allowedReactions = sanitizeAllowedReactions(patch.allowedReactions);
   }

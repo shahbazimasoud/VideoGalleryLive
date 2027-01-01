@@ -27,6 +27,17 @@ interface PodcastCoHostsPanelProps {
   onToggleMute: (viewerId: string, muted: boolean) => void;
   onRemove: (viewerId: string) => void;
   onChangeGain: (viewerId: string, gain: number) => void;
+  allowGuestRequests?: boolean;
+  onToggleAllowGuestRequests?: () => void;
+  togglingGuestRequests?: boolean;
+}
+
+function formatListenerName(name: string | null | undefined, isEn: boolean): string {
+  const cleaned = (name || '').trim();
+  if (!cleaned || cleaned === 'بیننده' || cleaned === 'شنونده بی‌نام' || cleaned === 'Anonymous Listener') {
+    return isEn ? 'Anonymous Listener' : 'شنونده بی‌نام';
+  }
+  return cleaned;
 }
 
 export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
@@ -42,6 +53,9 @@ export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
   onToggleMute,
   onRemove,
   onChangeGain,
+  allowGuestRequests = true,
+  onToggleAllowGuestRequests,
+  togglingGuestRequests = false,
 }) => {
   const onAir = cohosts.filter((c) => c.status === 'on_air');
   const requested = cohosts.filter((c) => c.status === 'requested');
@@ -92,7 +106,50 @@ export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
             </p>
           </div>
         </div>
+        {onToggleAllowGuestRequests && (
+          <button
+            type="button"
+            disabled={togglingGuestRequests}
+            onClick={onToggleAllowGuestRequests}
+            className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition cursor-pointer disabled:opacity-50 ${
+              allowGuestRequests
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25'
+                : isLightMode
+                ? 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                : 'border-rose-500/35 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+            }`}
+            title={
+              allowGuestRequests
+                ? isEn ? 'Disable listener mic requests' : 'غیرفعال کردن درخواست میکروفون شنوندگان'
+                : isEn ? 'Enable listener mic requests' : 'فعال کردن درخواست میکروفون شنوندگان'
+            }
+          >
+            {allowGuestRequests ? <Hand className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
+            <span>
+              {allowGuestRequests
+                ? isEn ? 'Requests On' : 'درخواست مجاز'
+                : isEn ? 'Requests Off' : 'درخواست بسته'}
+            </span>
+          </button>
+        )}
       </div>
+
+      {!allowGuestRequests && (
+        <div
+          className={`px-2.5 py-1.5 rounded-xl border text-[10px] font-semibold flex items-center gap-1.5 ${
+            isLightMode
+              ? 'bg-rose-50 border-rose-200 text-rose-600'
+              : 'bg-rose-500/10 border-rose-500/25 text-rose-300'
+          }`}
+        >
+          <MicOff className="w-3.5 h-3.5 shrink-0" />
+          <span>
+            {isEn
+              ? 'Listeners cannot request the mic right now. You can still invite manually.'
+              : 'درخواست میکروفون توسط شنوندگان بسته است. همچنان می‌توانید به‌صورت دستی دعوت کنید.'}
+          </span>
+        </div>
+      )}
 
       {/* Pending Requests */}
       {requested.length > 0 && (
@@ -107,7 +164,7 @@ export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
               className={`rounded-xl border border-amber-500/35 px-2.5 py-2 flex items-center justify-between gap-2 ${rowCls}`}
             >
               <div className="min-w-0 flex items-center gap-1.5">
-                <span className="text-xs font-bold truncate">{req.displayName}</span>
+                <span className="text-xs font-bold truncate">{formatListenerName(req.displayName, isEn)}</span>
                 {req.isAuthenticated && (
                   <ShieldCheck className="w-3.5 h-3.5 text-sky-500 shrink-0" />
                 )}
@@ -167,7 +224,7 @@ export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
                     </span>
                     <div className="min-w-0 leading-tight">
                       <div className="text-xs font-bold truncate flex items-center gap-1">
-                        <span>{g.displayName}</span>
+                        <span>{formatListenerName(g.displayName, isEn)}</span>
                         {g.isAuthenticated && (
                           <ShieldCheck className="w-3 h-3 text-sky-500 shrink-0" />
                         )}
@@ -240,7 +297,7 @@ export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
               key={inv.viewerId}
               className={`rounded-xl border border-dashed px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs ${rowCls}`}
             >
-              <span className="truncate font-semibold">{inv.displayName}</span>
+              <span className="truncate font-semibold">{formatListenerName(inv.displayName, isEn)}</span>
               <button
                 type="button"
                 onClick={() => onRemove(inv.viewerId)}
@@ -273,7 +330,7 @@ export const PodcastCoHostsPanel: React.FC<PodcastCoHostsPanelProps> = ({
                 className={`rounded-xl border px-2.5 py-1.5 flex items-center justify-between gap-2 ${rowCls}`}
               >
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="text-xs font-semibold truncate">{l.displayName}</span>
+                  <span className="text-xs font-semibold truncate">{formatListenerName(l.displayName, isEn)}</span>
                   {l.isAuthenticated && (
                     <ShieldCheck className="w-3 h-3 text-sky-500 shrink-0" />
                   )}

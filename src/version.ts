@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.39.0';
+export const APP_VERSION = '1.40.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.40.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'رفع باگ اتصال فوری لایو پادکست، کنترل مجوز درخواست میکروفون و نام شنونده بی‌نام',
+    title_en: 'Immediate Live Podcast Playback, Guest Mic Request Toggle & Anonymous Listener Label',
+    changes: [
+      'رفع ریشه‌ای باگ ماندن پخش زنده صوتی روی «در حال بافر کردن» تا زمان زدن دکمه اتصال مجدد؛ با رفع تداخل زمانی viewer:join و relay:subscribe در سرور و کلاینت و بهبود سرعت شروع بافر صوتی',
+      'افزودن کلید مجوز درخواست میکروفون شنوندگان (allowGuestRequests) در استودیوی پخش زنده پادکست، نوار کنترل حین پخش، فرم زمان‌بندی و پنل ویرایش مدیریت با اعمال آنی در سمت سرور و شنوندگان',
+      'تغییر عنوان پیش‌فرض شنوندگان بدون نام در پادکست زنده از «بیننده» به «شنونده بی‌نام» (Anonymous Listener در حالت انگلیسی) و حفظ نمایش نام واقعی برای کاربران دارای نام یا مهمانانی که نام وارد کرده‌اند',
+    ],
+    changes_en: [
+      'Fixed the root-cause race between viewer:join and relay:subscribe that left live podcasts stuck buffering until clicking Reconnect; added server-side pending subscribe buffering, post-join subscription on room:state, deferred MSE element attachment, and snappier audio startup cushioning',
+      'Added a host toggle for guest mic requests (allowGuestRequests) across the podcast studio setup, live control bar, Co-Hosts panel, schedule modal, and edit modal with real-time server enforcement and pending request clearing',
+      'Changed the default label for unnamed live podcast listeners from Viewer to Anonymous Listener (شنونده بی‌نام in Persian) while preserving actual display names for named and authenticated listeners',
+    ],
+  },
   {
     version: '1.39.0',
     releaseDate: '2027-01-01',

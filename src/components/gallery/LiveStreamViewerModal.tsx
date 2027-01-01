@@ -218,6 +218,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const frameDrawingRef = useRef(false);
   const hasLiveFrameRef = useRef(Boolean(initialStream?.previewImageDataUrl));
   const streamEndedRef = useRef(initialStream?.status === 'ended');
+  const streamStatusRef = useRef<LiveStreamDto['status'] | null>(initialStream?.status || null);
+  const streamKindRef = useRef<'video' | 'podcast'>(initialStream?.streamKind === 'podcast' ? 'podcast' : 'video');
   const chatListRef = useRef<HTMLDivElement | null>(null);
   const viewerIdRef = useRef<string>(myViewerId);
   const guestMicStreamRef = useRef<MediaStream | null>(null);
@@ -450,8 +452,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     const duration = end - start;
 
     if (!mseStartedRef.current) {
-      // Build a ~1.6s cushion (max 3.2s fallback) so network/encoder jitter never starves playback into a freeze loop
-      if (duration >= 1.6) {
+      // Build a small startup cushion so jitter never starves playback (snappier for audio-only live podcasts)
+      const isAudioOnly = streamKindRef.current === 'podcast';
+      const minCushion = isAudioOnly ? 0.75 : 1.6;
+      const startFallbackMs = isAudioOnly ? 1400 : 3200;
+      if (duration >= minCushion) {
         if (duration > 6.5) {
           try {
             vid.currentTime = Math.max(start, end - 3.0);
@@ -466,7 +471,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         mseStartTimerRef.current = window.setTimeout(() => {
           mseStartTimerRef.current = null;
           tryStartMsePlayback();
-        }, 3200);
+        }, startFallbackMs);
       }
       return;
     }
@@ -888,7 +893,6 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             token: getAuthToken(),
           })
         );
-        subscribeRelay();
       };
 
       ws.onmessage = async (ev) => {
@@ -955,6 +959,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         if (msg.type === 'room:state' && msg.stream) {
           setStream(msg.stream);
           streamEndedRef.current = msg.stream.status === 'ended';
+          streamStatusRef.current = msg.stream.status;
+          streamKindRef.current = msg.stream.streamKind === 'podcast' ? 'podcast' : 'video';
           setViewerCount(msg.stream.viewerCount);
           setLikesCount(msg.stream.likesCount);
           setBroadcasterOnline(msg.stream.broadcasterOnline);
@@ -973,6 +979,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           }
           if (typeof msg.viewerIp === 'string' && msg.viewerIp.trim()) {
             setViewerIp(msg.viewerIp.trim());
+          }
+          // Subscribe strictly after server confirms viewer:join completed so audio/video starts on first open
+          if (msg.stream.status === 'live') {
+            relaySubscribedRef.current = false;
+            subscribeRelay();
           }
           return;
         }
@@ -1074,7 +1085,18 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         }
         if (msg.type === 'guest:error' && msg.message) {
           teardownGuestAudio();
-          setGuestError(String(msg.message));
+          const raw = String(msg.message);
+          if (isEn) {
+            if (raw.includes('غیرفعال')) {
+              setGuestError('Guest mic requests have been disabled by the host.');
+            } else if (raw.includes('ظرفیت')) {
+              setGuestError('Maximum number of concurrent guests reached.');
+            } else {
+              setGuestError('Guest microphone action could not be completed.');
+            }
+          } else {
+            setGuestError(raw);
+          }
           return;
         }
         if (msg.type === 'broadcaster:ready') {
@@ -1210,9 +1232,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             );
             return;
           }
-          const wasScheduled = streamEndedRef.current === false;
+          const prevStatus = streamStatusRef.current;
+          streamStatusRef.current = msg.stream.status;
+          streamKindRef.current = msg.stream.streamKind === 'podcast' ? 'podcast' : 'video';
           setStream(msg.stream);
-          if (msg.stream.status === 'live' && wasScheduled && transportRef.current === 'connecting') {
+          if (msg.stream.allowGuestRequests !== false) {
+            setGuestError((prev) =>
+              prev && prev.includes('غیرفعال') ? null : prev
+            );
+          }
+          if (msg.stream.status === 'live' && prevStatus === 'scheduled' && transportRef.current === 'connecting') {
             relaySubscribedRef.current = false;
             subscribeRelay();
           }
@@ -1328,6 +1357,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId]);
+
+  // Attach deferred MSE object URL if the media element mounted after source creation
+  useEffect(() => {
+    const vid = mseVideoRef.current;
+    const url = mseUrlRef.current;
+    if (vid && url && vid.src !== url) {
+      vid.src = url;
+      tryStartMsePlayback();
+    }
+  }, [stream?.id, stream?.status, tryStartMsePlayback]);
 
   // Automatic stall recovery & Safari/unsupported-MSE fallback watchdog
   useEffect(() => {
@@ -2031,7 +2070,15 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                                   ) : (
                                     <Mic className="w-3 h-3 text-emerald-300" />
                                   )}
-                                  <span className="truncate max-w-[120px]">{g.displayName}</span>
+                                  <span className="truncate max-w-[120px]">
+                                    {!g.displayName?.trim() ||
+                                    g.displayName === 'بیننده' ||
+                                    g.displayName === 'شنونده بی‌نام'
+                                      ? isEn
+                                        ? 'Anonymous Listener'
+                                        : 'شنونده بی‌نام'
+                                      : g.displayName}
+                                  </span>
                                 </span>
                               );
                             })}
@@ -2440,6 +2487,25 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                           className={`px-3 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer ${panelBg}`}
                         >
                           {isEn ? 'Cancel Request' : 'لغو درخواست'}
+                        </button>
+                      </div>
+                    ) : stream.allowGuestRequests === false ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 opacity-80">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <MicOff className="w-4 h-4 text-rose-500 shrink-0" />
+                          <span className={`text-xs font-semibold truncate ${mutedText}`}>
+                            {isEn
+                              ? 'Guest mic requests are disabled by the host'
+                              : 'درخواست میکروفون توسط میزبان غیرفعال شده است'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-500/20 text-slate-400 text-[11px] font-bold cursor-not-allowed"
+                        >
+                          <MicOff className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Requests Off' : 'درخواست بسته'}</span>
                         </button>
                       </div>
                     ) : (

@@ -43,6 +43,7 @@ interface ExtendedWs extends WebSocket {
   displayName?: string;
   isAuthenticated?: boolean;
   isSuperAdmin?: boolean;
+  pendingRelaySubscribe?: boolean;
 }
 
 interface SyncState {
@@ -284,6 +285,77 @@ function broadcastCoHostsState(streamId: string, room: ActiveRoomRuntime): void 
       listeners: serializeRoomListeners(room),
     });
   }
+}
+
+export function clearPendingGuestRequests(streamId: string): void {
+  const room = getRoom(streamId);
+  if (!room) return;
+  let removed = false;
+  for (const [viewerId, entry] of Array.from(room.cohosts.entries())) {
+    if (entry.status === 'requested') {
+      room.cohosts.delete(viewerId);
+      removed = true;
+      const viewer = room.viewers.get(viewerId);
+      if (viewer && viewer.ws.readyState === WebSocket.OPEN) {
+        safeSend(viewer.ws, {
+          type: 'guest:error',
+          message: 'درخواست میکروفون توسط میزبان غیرفعال شده است.',
+        });
+      }
+    }
+  }
+  if (removed) {
+    broadcastCoHostsState(streamId, room);
+  }
+}
+
+function subscribeViewerToRelay(
+  ws: ExtendedWs,
+  room: ActiveRoomRuntime,
+  viewer: ViewerSession,
+  streamId: string
+): void {
+  viewer.relaySubscribed = true;
+  viewer.mseActive = false;
+  viewer.needsFallback = false;
+  const st = getSyncState(viewer);
+  st.synced = false;
+  st.needsReset = false;
+  // Primary path: sync viewer cleanly from init segment + latest GOP (keyframe cluster)
+  if (syncViewer(room, viewer, streamId)) {
+    notifyRelayDemand(room);
+    return;
+  }
+  if (room.relayMime && room.relayInitBuffer) {
+    safeSend(ws, { type: 'live:media_mime', streamId, mime: room.relayMime });
+    safeSendBinary(ws, room.relayInitBuffer, 900_000);
+    for (const chunk of room.relayRecentBuffers) {
+      safeSendBinary(ws, chunk, 900_000);
+    }
+  } else if (room.relayMime && room.relayInitChunk) {
+    safeSend(ws, {
+      type: 'live:media_init',
+      streamId,
+      mime: room.relayMime,
+      data: room.relayInitChunk,
+    });
+    for (const chunk of room.relayRecentChunks) {
+      safeSend(ws, {
+        type: 'live:media_chunk',
+        streamId,
+        mime: room.relayMime,
+        data: chunk,
+      });
+    }
+  } else if (room.latestLiveFrameBuffer) {
+    safeSendBinary(ws, room.latestLiveFrameBuffer, 400_000);
+  } else {
+    const frame = room.latestLiveFrame || getStreamRecord(streamId)?.previewImageDataUrl;
+    if (frame) {
+      safeSend(ws, { type: 'live:frame', streamId, dataUrl: frame, ts: Date.now(), isPreview: true });
+    }
+  }
+  notifyRelayDemand(room);
 }
 
 export function notifyStreamEnded(streamId: string): void {
@@ -736,9 +808,10 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
             ? rawViewerId
             : `v-${crypto.randomBytes(8).toString('hex')}`;
         const guestName = sanitizePlainText(msg?.displayName, 50);
+        const defaultGuestName = record.streamKind === 'podcast' ? 'شنونده بی‌نام' : 'بیننده';
         const displayName = auth.authenticated
           ? auth.fullName || auth.username || 'کاربر'
-          : guestName || 'بیننده';
+          : guestName || defaultGuestName;
 
         const room = getOrCreateRoom(streamId);
         const existing = room.viewers.get(viewerId);
@@ -804,6 +877,14 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
             listeners: serializeRoomListeners(room),
           });
         }
+        // Fulfill any relay:subscribe that arrived while viewer:join was awaiting auth
+        if (ws.pendingRelaySubscribe) {
+          ws.pendingRelaySubscribe = false;
+          const joinedViewer = room.viewers.get(viewerId);
+          if (joinedViewer && record.status === 'live') {
+            subscribeViewerToRelay(ws, room, joinedViewer, streamId);
+          }
+        }
         broadcastRoomStats(streamId);
         return;
       }
@@ -845,10 +926,17 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
 
       // ---- Viewer on-demand clean GOP resync ----
       if (type === 'relay:resync') {
-        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) {
+          ws.pendingRelaySubscribe = true;
+          return;
+        }
         const room = getRoom(ws.streamId);
         const viewer = room?.viewers.get(ws.viewerId);
-        if (!room || !viewer || !viewer.relaySubscribed) return;
+        if (!room || !viewer) return;
+        if (!viewer.relaySubscribed) {
+          viewer.relaySubscribed = true;
+          notifyRelayDemand(room);
+        }
         viewer.mseActive = false;
         if (viewer.needsFallback) {
           viewer.needsFallback = false;
@@ -869,51 +957,15 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
 
       // ---- Viewer Relay Subscribe / Unsubscribe ----
       if (type === 'relay:subscribe') {
-        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) {
+          // Buffer early subscribe until in-flight viewer:join finishes resolving auth
+          ws.pendingRelaySubscribe = true;
+          return;
+        }
         const room = getRoom(ws.streamId);
         const viewer = room?.viewers.get(ws.viewerId);
         if (!room || !viewer) return;
-        viewer.relaySubscribed = true;
-        viewer.mseActive = false;
-        viewer.needsFallback = false;
-        const st = getSyncState(viewer);
-        st.synced = false;
-        st.needsReset = false;
-        // Primary path: sync viewer cleanly from init segment + latest GOP (keyframe cluster)
-        if (syncViewer(room, viewer, ws.streamId)) {
-          notifyRelayDemand(room);
-          return;
-        }
-        if (room.relayMime && room.relayInitBuffer) {
-          safeSend(ws, { type: 'live:media_mime', streamId: ws.streamId, mime: room.relayMime });
-          safeSendBinary(ws, room.relayInitBuffer, 900_000);
-          for (const chunk of room.relayRecentBuffers) {
-            safeSendBinary(ws, chunk, 900_000);
-          }
-        } else if (room.relayMime && room.relayInitChunk) {
-          safeSend(ws, {
-            type: 'live:media_init',
-            streamId: ws.streamId,
-            mime: room.relayMime,
-            data: room.relayInitChunk,
-          });
-          for (const chunk of room.relayRecentChunks) {
-            safeSend(ws, {
-              type: 'live:media_chunk',
-              streamId: ws.streamId,
-              mime: room.relayMime,
-              data: chunk,
-            });
-          }
-        } else if (room.latestLiveFrameBuffer) {
-          safeSendBinary(ws, room.latestLiveFrameBuffer, 400_000);
-        } else {
-          const frame = room.latestLiveFrame || getStreamRecord(ws.streamId)?.previewImageDataUrl;
-          if (frame) {
-            safeSend(ws, { type: 'live:frame', streamId: ws.streamId, dataUrl: frame, ts: Date.now(), isPreview: true });
-          }
-        }
-        notifyRelayDemand(room);
+        subscribeViewerToRelay(ws, room, viewer, ws.streamId);
         return;
       }
 
@@ -937,11 +989,13 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
         const room = getRoom(ws.streamId);
         if (room?.broadcasterWs) {
+          const rec = getStreamRecord(ws.streamId);
+          const fallbackName = rec?.streamKind === 'podcast' ? 'شنونده بی‌نام' : 'بیننده';
           safeSend(room.broadcasterWs, {
             type: 'viewer:joined',
             streamId: ws.streamId,
             viewerId: ws.viewerId,
-            displayName: ws.displayName || 'بیننده',
+            displayName: ws.displayName || fallbackName,
           });
         }
         return;
@@ -1007,6 +1061,13 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         const record = getStreamRecord(ws.streamId);
         const room = getRoom(ws.streamId);
         if (!record || !room || record.status !== 'live' || record.streamKind !== 'podcast') return;
+        if (record.allowGuestRequests === false) {
+          safeSend(ws, {
+            type: 'guest:error',
+            message: 'درخواست میکروفون توسط میزبان غیرفعال شده است.',
+          });
+          return;
+        }
         const viewer = room.viewers.get(ws.viewerId);
         if (!viewer) return;
         const now = Date.now();
@@ -1319,7 +1380,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           streamId: ws.streamId,
           id: `rx-${now}-${crypto.randomBytes(2).toString('hex')}`,
           emoji,
-          senderName: ws.displayName || 'بیننده',
+          senderName: ws.displayName || (record.streamKind === 'podcast' ? 'شنونده بی‌نام' : 'بیننده'),
           ts: now,
         });
         return;

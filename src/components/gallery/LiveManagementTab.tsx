@@ -117,6 +117,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     allowChat: true,
     allowLikes: true,
     allowReactions: true,
+    allowGuestRequests: true,
     allowedReactions: [...DEFAULT_LIVE_REACTIONS],
     scheduledForLocal: '',
     reminderLeadMinutes: 15,
@@ -385,6 +386,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       allowChat: stream.allowChat,
       allowLikes: stream.allowLikes,
       allowReactions: stream.allowReactions !== false,
+      allowGuestRequests: stream.allowGuestRequests !== false,
       allowedReactions: stream.allowedReactions?.length ? [...stream.allowedReactions] : [...DEFAULT_LIVE_REACTIONS],
       scheduledForLocal: stream.status === 'scheduled' ? toLocalDateTimeInput(stream.scheduledFor) : '',
       reminderLeadMinutes: stream.reminderLeadMinutes || 15,
@@ -483,6 +485,9 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         allowChat: editForm.allowChat,
         allowLikes: editForm.allowLikes,
         allowReactions: editForm.allowReactions,
+        ...(editingStream.streamKind === 'podcast'
+          ? { allowGuestRequests: editForm.allowGuestRequests }
+          : {}),
         allowedReactions: editForm.allowedReactions,
         ...(editingStream.status === 'scheduled'
           ? {
@@ -1438,6 +1443,17 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                     <span>{isEn ? 'Allow reactions' : 'فعال بودن ری‌اکت‌ها'}</span>
                   </span>
                 </label>
+                {editingStream.streamKind === 'podcast' && (
+                  <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={editForm.allowGuestRequests}
+                      onChange={(e) => setEditForm({ ...editForm, allowGuestRequests: e.target.checked })}
+                      className="rounded accent-violet-600"
+                    />
+                    <span>{isEn ? 'Allow guest mic requests' : 'مجوز درخواست میکروفون شنوندگان'}</span>
+                  </label>
+                )}
               </div>
               {editForm.allowReactions && (
                 <div className="pt-2 border-t border-white/10 space-y-1.5">

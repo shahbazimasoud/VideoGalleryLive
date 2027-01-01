@@ -265,6 +265,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [allowChat, setAllowChat] = useState(true);
   const [allowLikes, setAllowLikes] = useState(true);
   const [allowReactions, setAllowReactions] = useState(true);
+  const [allowGuestRequests, setAllowGuestRequests] = useState(true);
   const [allowedReactions, setAllowedReactions] = useState<string[]>([...DEFAULT_LIVE_REACTIONS]);
   const [coverDataUrl, setCoverDataUrl] = useState<string | null>(null);
   const [coverError, setCoverError] = useState<string | null>(null);
@@ -288,7 +289,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [copiedLink, setCopiedLink] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [floatingReactions, setFloatingReactions] = useState<FloatingReactionItem[]>([]);
-  const [togglingMeta, setTogglingMeta] = useState<'chat' | 'likes' | 'reactions' | 'home' | null>(null);
+  const [togglingMeta, setTogglingMeta] = useState<'chat' | 'likes' | 'reactions' | 'guests' | 'home' | null>(null);
   const [localRecordingUrl, setLocalRecordingUrl] = useState<string | null>(null);
   const [recordingExt, setRecordingExt] = useState<'webm' | 'mp4'>('webm');
   const [endingBusy, setEndingBusy] = useState(false);
@@ -577,10 +578,13 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       setAllowChat(scheduledStream.allowChat !== false);
       setAllowLikes(scheduledStream.allowLikes !== false);
       setAllowReactions(scheduledStream.allowReactions !== false);
+      setAllowGuestRequests(scheduledStream.allowGuestRequests !== false);
       if (scheduledStream.allowedReactions?.length) {
         setAllowedReactions([...scheduledStream.allowedReactions]);
       }
       setCoverDataUrl(scheduledStream.previewImageDataUrl || null);
+    } else {
+      setAllowGuestRequests(true);
     }
 
     fetchLiveChannels('podcast')
@@ -841,6 +845,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
             allowChat,
             allowLikes,
             allowReactions,
+            allowGuestRequests,
             allowedReactions,
             deviceType: deviceKind,
             previewImageDataUrl: coverDataUrl,
@@ -1040,6 +1045,11 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
           setLikesCount(msg.likesCount);
         } else if (msg.type === 'live:updated' && msg.stream) {
           setActiveStream(msg.stream);
+          if (typeof msg.stream.allowChat === 'boolean') setAllowChat(msg.stream.allowChat);
+          if (typeof msg.stream.allowLikes === 'boolean') setAllowLikes(msg.stream.allowLikes);
+          if (typeof msg.stream.allowReactions === 'boolean') setAllowReactions(msg.stream.allowReactions);
+          if (typeof msg.stream.allowGuestRequests === 'boolean') setAllowGuestRequests(msg.stream.allowGuestRequests);
+          if (typeof msg.stream.showOnHome === 'boolean') setShowOnHome(msg.stream.showOnHome);
         } else if (msg.type === 'error' && msg.message) {
           setError(String(msg.message));
         }
@@ -1102,7 +1112,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     }
   };
 
-  const handleToggleLiveMeta = async (field: 'chat' | 'likes' | 'reactions' | 'home') => {
+  const handleToggleLiveMeta = async (field: 'chat' | 'likes' | 'reactions' | 'guests' | 'home') => {
     if (!activeStream || togglingMeta) return;
     setTogglingMeta(field);
     try {
@@ -1113,12 +1123,15 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
           ? { allowLikes: !allowLikes }
           : field === 'reactions'
           ? { allowReactions: !allowReactions }
+          : field === 'guests'
+          ? { allowGuestRequests: !allowGuestRequests }
           : { showOnHome: !showOnHome };
       const res = await updateLiveStreamApi(activeStream.id, payload);
       setActiveStream(res.stream);
       if (field === 'chat') setAllowChat(res.stream.allowChat);
       if (field === 'likes') setAllowLikes(res.stream.allowLikes);
       if (field === 'reactions') setAllowReactions(res.stream.allowReactions);
+      if (field === 'guests') setAllowGuestRequests(res.stream.allowGuestRequests !== false);
       if (field === 'home') setShowOnHome(res.stream.showOnHome);
     } catch (err: any) {
       setError(err?.message || (isEn ? 'Could not update setting.' : 'خطا در بروزرسانی تنظیم.'));
@@ -1517,6 +1530,15 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                     statusText={allowReactions ? (isEn ? 'Enabled' : 'فعال') : isEn ? 'Disabled' : 'غیرفعال'}
                     onToggle={() => setAllowReactions((v) => !v)}
                   />
+                  <PodcastSwitchRow
+                    checked={allowGuestRequests}
+                    isLightMode={isLightMode}
+                    activeIconClass="bg-emerald-500/15 text-emerald-500"
+                    icon={allowGuestRequests ? <Mic className="w-4 h-4" /> : <MicOff className="w-4 h-4" />}
+                    label={isEn ? 'Guest Mic Requests' : 'مجوز درخواست میکروفون'}
+                    statusText={allowGuestRequests ? (isEn ? 'Allowed' : 'فعال') : isEn ? 'Disabled' : 'بسته'}
+                    onToggle={() => setAllowGuestRequests((v) => !v)}
+                  />
                 </div>
 
                 {allowReactions && (
@@ -1687,7 +1709,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                 </div>
 
                 {/* Live quick toggles */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                   <button
                     type="button"
                     disabled={togglingMeta !== null}
@@ -1732,6 +1754,17 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                     <Smile className="w-3.5 h-3.5" />
                     <span>{allowReactions ? (isEn ? 'Emoji On' : 'واکنش فعال') : isEn ? 'Emoji Off' : 'واکنش بسته'}</span>
                   </button>
+                  <button
+                    type="button"
+                    disabled={togglingMeta !== null}
+                    onClick={() => void handleToggleLiveMeta('guests')}
+                    className={`px-3 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer col-span-2 sm:col-span-1 ${
+                      allowGuestRequests ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400' : cardBg
+                    }`}
+                  >
+                    {allowGuestRequests ? <Mic className="w-3.5 h-3.5" /> : <MicOff className="w-3.5 h-3.5" />}
+                    <span>{allowGuestRequests ? (isEn ? 'Mic Req On' : 'میکروفون فعال') : isEn ? 'Mic Req Off' : 'میکروفون بسته'}</span>
+                  </button>
                 </div>
                 {/* Live Studio Soundboard (mixed directly into broadcast & recording) */}
                 <PodcastSoundboardPanel
@@ -1770,6 +1803,9 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                   onToggleMute={handleToggleGuestMute}
                   onRemove={handleRemoveGuest}
                   onChangeGain={handleChangeGuestGain}
+                  allowGuestRequests={allowGuestRequests}
+                  onToggleAllowGuestRequests={() => void handleToggleLiveMeta('guests')}
+                  togglingGuestRequests={togglingMeta === 'guests'}
                 />
 
                 {/* Live Chat Panel */}

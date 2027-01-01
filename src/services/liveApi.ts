@@ -65,6 +65,7 @@ export interface LiveStreamDto {
   allowChat: boolean;
   allowLikes: boolean;
   allowReactions: boolean;
+  allowGuestRequests?: boolean;
   allowedReactions: string[];
   qualityPreset: LiveQualityPreset;
   deviceType: 'mobile' | 'desktop' | 'unknown';
@@ -367,6 +368,7 @@ export async function createLiveStream(payload: {
   allowChat?: boolean;
   allowLikes?: boolean;
   allowReactions?: boolean;
+  allowGuestRequests?: boolean;
   allowedReactions?: string[];
   qualityPreset?: LiveQualityPreset;
   deviceType?: 'mobile' | 'desktop';
@@ -395,6 +397,7 @@ export async function scheduleLiveStreamApi(payload: {
   allowChat?: boolean;
   allowLikes?: boolean;
   allowReactions?: boolean;
+  allowGuestRequests?: boolean;
   allowedReactions?: string[];
   previewImageDataUrl?: string | null;
   scheduledFor: string;
@@ -467,6 +470,7 @@ export async function updateLiveStreamApi(
     allowChat?: boolean;
     allowLikes?: boolean;
     allowReactions?: boolean;
+    allowGuestRequests?: boolean;
     allowedReactions?: string[];
     scheduledFor?: string;
     reminderLeadMinutes?: number;
