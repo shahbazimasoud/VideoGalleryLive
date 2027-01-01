@@ -336,6 +336,7 @@ export interface LiveAudioReplayHandle {
   toggleMute: () => void;
   skipBy: (deltaSeconds: number) => void;
   seekTo: (seconds: number) => void;
+  getAudioElement?: () => HTMLAudioElement | null;
 }
 
 export interface LiveAudioReplaySnapshot {
@@ -462,6 +463,7 @@ export const PodcastAudioReplayPlayer: React.FC<PodcastAudioReplayPlayerProps> =
         } catch {}
         setCurrentTime(nextTime);
       },
+      getAudioElement: () => audioRef.current,
     };
     return () => {
       if (controlRef) controlRef.current = null;

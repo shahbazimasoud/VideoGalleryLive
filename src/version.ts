@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.46.0';
+export const APP_VERSION = '1.47.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.47.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'افزودن اکولایزر کوچک واکنش‌گرا به صدا در مینی‌پلیر پس‌زمینه پادکست لایو',
+    title_en: 'Add Audio-Reactive Mini Equalizer to Background Live Podcast Player',
+    changes: [
+      'افزودن اکولایزر کوچک ۸ستونی با همان ظاهر میله‌ای گرد و طیف رنگی بنفش تا سرخابی استودیوی پخش زنده پادکست درون مینی‌پلیر پس‌زمینه',
+      'تحلیل واقعی فرکانس صدای خروجی (Web Audio AnalyserNode) روی استریم زنده WebRTC و captureStream بدون قطع یا اختلال در پخش صدا',
+      'نمایش حالت آرام و بی‌رنگ (رز کم‌رنگ) هنگام بی‌صدا کردن یا توقف پخش و استفاده از انیمیشن هماهنگ اکولایزر زنده در مرورگرهای فاقد captureStream',
+    ],
+    changes_en: [
+      'Added a compact 8-bar reactive equalizer inside the minimized live podcast mini-player matching the rounded pill shape and violet-to-fuchsia gradient of the live podcast studio',
+      'Reads live audio frequency levels non-destructively via Web Audio AnalyserNode on WebRTC streams and captureStream() without rerouting or silencing playback audio',
+      'Renders flat muted rose bars when paused or muted, and gracefully falls back to the shared live equalizer CSS animation on browsers without captureStream() support',
+    ],
+  },
   {
     version: '1.46.0',
     releaseDate: '2027-01-01',

@@ -38,6 +38,8 @@ interface LiveAudioBackgroundContextValue {
   toggleMute: () => void;
   skipBy: (deltaSeconds: number) => void;
   _setSnapshot: (snap: LiveAudioPlaybackSnapshot | null) => void;
+  _publishLevels: (levels: number[] | null) => void;
+  _subscribeLevels: (cb: (levels: number[] | null) => void) => () => void;
   _controlRef: React.MutableRefObject<LiveAudioControlHandle | null>;
 }
 
@@ -50,6 +52,22 @@ export const LiveAudioBackgroundProvider: React.FC<{ children: React.ReactNode }
   const [session, setSession] = useState<LiveAudioSession | null>(null);
   const [snapshot, setSnapshot] = useState<LiveAudioPlaybackSnapshot | null>(null);
   const controlRef = useRef<LiveAudioControlHandle | null>(null);
+  const levelSubsRef = useRef<Set<(levels: number[] | null) => void>>(new Set());
+
+  const publishLevels = useCallback((levels: number[] | null) => {
+    levelSubsRef.current.forEach((cb) => {
+      try {
+        cb(levels);
+      } catch {}
+    });
+  }, []);
+
+  const subscribeLevels = useCallback((cb: (levels: number[] | null) => void) => {
+    levelSubsRef.current.add(cb);
+    return () => {
+      levelSubsRef.current.delete(cb);
+    };
+  }, []);
 
   const openLivePodcast = useCallback(
     (stream: LiveStreamDto, startMinimized = false) => {
@@ -208,6 +226,8 @@ export const LiveAudioBackgroundProvider: React.FC<{ children: React.ReactNode }
         toggleMute,
         skipBy,
         _setSnapshot: setSnapshot,
+        _publishLevels: publishLevels,
+        _subscribeLevels: subscribeLevels,
         _controlRef: controlRef,
       }}
     >
@@ -232,6 +252,84 @@ interface LiveAudioFloatingHostProps {
   bottomOffsetClass?: string;
 }
 
+interface MiniLiveEqualizerProps {
+  isActive: boolean;
+  isMuted: boolean;
+  isLightMode: boolean;
+  subscribeLevels: (cb: (levels: number[] | null) => void) => () => void;
+}
+
+const MINI_EQ_FALLBACK_SPECS = [
+  { maxPct: 62, durMs: 740, delayMs: -120 },
+  { maxPct: 92, durMs: 620, delayMs: -360 },
+  { maxPct: 76, durMs: 820, delayMs: -80 },
+  { maxPct: 100, durMs: 560, delayMs: -240 },
+  { maxPct: 84, durMs: 700, delayMs: -410 },
+  { maxPct: 96, durMs: 650, delayMs: -180 },
+  { maxPct: 72, durMs: 790, delayMs: -310 },
+  { maxPct: 58, durMs: 680, delayMs: -60 },
+];
+
+/**
+ * Compact reactive equalizer matching GoLivePodcastStudioModal bar shape & violet→fuchsia palette.
+ * Uses real Web Audio AnalyserNode levels when available; falls back to the shared
+ * .podcast-live-eq-bar animation when the browser lacks captureStream() on MSE/replay.
+ */
+const MiniLiveEqualizer: React.FC<MiniLiveEqualizerProps> = ({
+  isActive,
+  isMuted,
+  isLightMode,
+  subscribeLevels,
+}) => {
+  const [levels, setLevels] = useState<number[] | null>(null);
+
+  useEffect(() => {
+    return subscribeLevels(setLevels);
+  }, [subscribeLevels]);
+
+  const visualMuted = isMuted || !isActive;
+  const hasRealLevels = !visualMuted && Array.isArray(levels) && levels.length > 0;
+  const useCssFallback = !visualMuted && !hasRealLevels;
+
+  const activeBarColor = isLightMode
+    ? 'bg-gradient-to-t from-violet-600 to-fuchsia-400'
+    : 'bg-gradient-to-t from-violet-500 to-fuchsia-300';
+
+  return (
+    <div
+      dir="ltr"
+      aria-hidden="true"
+      className="flex items-end justify-center gap-[2.5px] h-6 shrink-0 px-0.5"
+    >
+      {MINI_EQ_FALLBACK_SPECS.map((spec, idx) => {
+        const heightPct = visualMuted
+          ? 16
+          : hasRealLevels
+          ? Math.round((levels![idx] ?? 0.14) * 100)
+          : spec.maxPct;
+        return (
+          <span
+            key={idx}
+            className={`w-[3px] rounded-full transition-all duration-75 ${
+              visualMuted ? 'bg-rose-400/40' : activeBarColor
+            } ${useCssFallback ? 'podcast-live-eq-bar' : ''}`}
+            style={
+              useCssFallback
+                ? ({
+                    height: `${heightPct}%`,
+                    transformOrigin: '50% 100%',
+                    ['--eq-dur' as string]: `${spec.durMs}ms`,
+                    ['--eq-delay' as string]: `${spec.delayMs}ms`,
+                  } as React.CSSProperties)
+                : { height: `${heightPct}%` }
+            }
+          />
+        );
+      })}
+    </div>
+  );
+};
+
 export const LiveAudioFloatingHost: React.FC<LiveAudioFloatingHostProps> = ({
   isAuthenticated,
   isRtl,
@@ -249,6 +347,8 @@ export const LiveAudioFloatingHost: React.FC<LiveAudioFloatingHostProps> = ({
     toggleMute,
     skipBy,
     _setSnapshot,
+    _publishLevels,
+    _subscribeLevels,
     _controlRef,
   } = useLiveAudioBackground();
   const { currentEpisode } = usePodcastPlayer();
@@ -287,6 +387,7 @@ export const LiveAudioFloatingHost: React.FC<LiveAudioFloatingHostProps> = ({
         onMinimize={minimizeLivePodcast}
         onClose={closeLivePodcast}
         onAudioSnapshotChange={_setSnapshot}
+        onAudioLevelsChange={_publishLevels}
         controlRef={_controlRef}
       />
 
@@ -375,6 +476,14 @@ export const LiveAudioFloatingHost: React.FC<LiveAudioFloatingHostProps> = ({
                 </div>
               )}
             </button>
+
+            {/* Compact reactive equalizer matching the live podcast studio style */}
+            <MiniLiveEqualizer
+              isActive={isPlaying}
+              isMuted={isMuted}
+              isLightMode={isLightMode}
+              subscribeLevels={_subscribeLevels}
+            />
 
             {/* Playback Controls */}
             <div className="flex items-center gap-1 shrink-0">

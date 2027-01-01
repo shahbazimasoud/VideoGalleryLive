@@ -97,6 +97,7 @@ interface LiveStreamViewerModalProps {
   onMinimize?: () => void;
   onClose: () => void;
   onAudioSnapshotChange?: (snap: LiveAudioPlaybackSnapshot) => void;
+  onAudioLevelsChange?: (levels: number[] | null) => void;
   controlRef?: React.MutableRefObject<LiveAudioControlHandle | null>;
 }
 
@@ -151,6 +152,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   onMinimize,
   onClose,
   onAudioSnapshotChange,
+  onAudioLevelsChange,
   controlRef,
 }) => {
   const [stream, setStream] = useState<LiveStreamDto | null>(initialStream);
@@ -1630,6 +1632,190 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     replaySnap,
     stream,
     viewerCount,
+  ]);
+
+  // Tap real audio frequency levels ONLY while a podcast is minimized in background mode
+  // Uses createMediaStreamSource (never createMediaElementSource) so playback audio is never interrupted or silenced
+  useEffect(() => {
+    if (!onAudioLevelsChange) return;
+    const isPod = stream?.streamKind === 'podcast';
+    const isLiveStatus = stream?.status === 'live';
+    const isActiveAudio = isLiveStatus
+      ? broadcasterOnline && !autoplayBlocked && !muted
+      : replaySnap.isPlaying && !replaySnap.isMuted;
+
+    if (!minimized || !isPod || !isActiveAudio) {
+      onAudioLevelsChange(null);
+      return;
+    }
+
+    const AudioCtx =
+      typeof window !== 'undefined'
+        ? window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+        : undefined;
+    if (!AudioCtx) {
+      onAudioLevelsChange(null);
+      return;
+    }
+
+    let cancelled = false;
+    let rafId = 0;
+    let retryTimer: number | null = null;
+    let ctx: AudioContext | null = null;
+    let srcNode: MediaStreamAudioSourceNode | null = null;
+    let analyser: AnalyserNode | null = null;
+    let attachedTrackId: string | null = null;
+
+    const cleanupGraph = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      if (srcNode) {
+        try {
+          srcNode.disconnect();
+        } catch {}
+        srcNode = null;
+      }
+      analyser = null;
+      attachedTrackId = null;
+      if (ctx) {
+        try {
+          ctx.close().catch(() => {});
+        } catch {}
+        ctx = null;
+      }
+    };
+
+    const resolveAudioStream = (): MediaStream | null => {
+      if (isLiveStatus) {
+        if (transport === 'webrtc') {
+          const ms = webrtcVideoRef.current?.srcObject;
+          if (ms instanceof MediaStream) {
+            const tracks = ms.getAudioTracks();
+            if (tracks.length > 0) return new MediaStream(tracks);
+          }
+        } else if (transport === 'mse') {
+          const el = mseVideoRef.current as
+            | (HTMLVideoElement & { captureStream?: () => MediaStream; mozCaptureStream?: () => MediaStream })
+            | null;
+          if (el) {
+            try {
+              const captured =
+                typeof el.captureStream === 'function'
+                  ? el.captureStream()
+                  : typeof el.mozCaptureStream === 'function'
+                  ? el.mozCaptureStream()
+                  : null;
+              const tracks = captured ? captured.getAudioTracks() : [];
+              if (tracks.length > 0) return new MediaStream(tracks);
+            } catch {}
+          }
+        }
+        return null;
+      }
+      const audioEl = replayControlRef.current?.getAudioElement?.() as
+        | (HTMLAudioElement & { captureStream?: () => MediaStream; mozCaptureStream?: () => MediaStream })
+        | null
+        | undefined;
+      if (!audioEl) return null;
+      try {
+        const captured =
+          typeof audioEl.captureStream === 'function'
+            ? audioEl.captureStream()
+            : typeof audioEl.mozCaptureStream === 'function'
+            ? audioEl.mozCaptureStream()
+            : null;
+        const tracks = captured ? captured.getAudioTracks() : [];
+        if (tracks.length > 0) return new MediaStream(tracks);
+      } catch {}
+      return null;
+    };
+
+    const tryAttach = (attempt: number) => {
+      if (cancelled) return;
+      const ms = resolveAudioStream();
+      const firstTrack = ms?.getAudioTracks()[0];
+      if (!ms || !firstTrack) {
+        onAudioLevelsChange(null);
+        if (attempt < 6) {
+          retryTimer = window.setTimeout(() => tryAttach(attempt + 1), 450);
+        }
+        return;
+      }
+      if (attachedTrackId === firstTrack.id && analyser) return;
+
+      cleanupGraph();
+      try {
+        ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 64;
+        analyser.smoothingTimeConstant = 0.72;
+        srcNode = ctx.createMediaStreamSource(ms);
+        srcNode.connect(analyser);
+        attachedTrackId = firstTrack.id;
+
+        const bins = new Uint8Array(analyser.frequencyBinCount);
+        // Focus on vocal & music fundamental/presence range (lower ~72% of bins)
+        const usableBins = Math.max(8, Math.floor(bins.length * 0.72));
+        const barCount = 8;
+        let lastTick = 0;
+
+        const tick = (now: number) => {
+          if (cancelled || !analyser || !ctx) return;
+          if (now - lastTick >= 65) {
+            lastTick = now;
+            if (ctx.state !== 'running') {
+              onAudioLevelsChange(null);
+            } else {
+              analyser.getByteFrequencyData(bins);
+              const levels: number[] = [];
+              for (let i = 0; i < barCount; i++) {
+                const start = Math.floor((i / barCount) * usableBins);
+                const end = Math.max(start + 1, Math.floor(((i + 1) / barCount) * usableBins));
+                let peak = 0;
+                for (let b = start; b < end && b < bins.length; b++) {
+                  if (bins[b] > peak) peak = bins[b];
+                }
+                levels.push(Math.max(0.14, Math.min(1, peak / 235)));
+              }
+              onAudioLevelsChange(levels);
+            }
+          }
+          rafId = requestAnimationFrame(tick);
+        };
+        rafId = requestAnimationFrame(tick);
+      } catch {
+        cleanupGraph();
+        onAudioLevelsChange(null);
+      }
+    };
+
+    tryAttach(0);
+
+    return () => {
+      cancelled = true;
+      cleanupGraph();
+      onAudioLevelsChange(null);
+    };
+  }, [
+    autoplayBlocked,
+    broadcasterOnline,
+    minimized,
+    muted,
+    onAudioLevelsChange,
+    replaySnap.isMuted,
+    replaySnap.isPlaying,
+    stream?.status,
+    stream?.streamKind,
+    transport,
   ]);
 
   useEffect(() => {
