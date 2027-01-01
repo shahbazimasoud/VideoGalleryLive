@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.42.1';
+export const APP_VERSION = '1.43.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.43.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'بازطراحی صفحه پایان پخش زنده ویدیویی هم‌سبک با استودیوی پادکست',
+    title_en: 'Redesign Ended Video Live Wrap-Up Studio to Match Podcast Modal',
+    changes: [
+      'بازطراحی کامل نمای پایان پخش زنده ویدیویی با چیدمان دوستونه حرفه‌ای شامل قاب بازپخش ویدیو (یا پوستر جمع‌بندی) در یک سمت و خلاصه برنامه، آمار و عملیات در سمت دیگر',
+      'افزودن کارت‌های آمار کلیدی چهارگانه (مدت پخش، اوج بیننده، تعداد لایک و پیام‌های چت) با کنتراست خوانا در هر دو تم روشن و تیره',
+      'ایجاد کارت اختصاصی انتشار فوری یک‌کلیکه در گالری ویدیو، بخش مجزای دانلود فایل ضبط‌شده و نشان وضعیت «پایان‌یافته» در هدر مودال',
+    ],
+    changes_en: [
+      'Redesigned the ended video live screen into a spacious two-column wrap-up studio pairing a video replay showcase (or cover summary stage) with a structured summary and action column matching the podcast modal',
+      'Added a 2x2 KPI metrics grid (duration, peak viewers, likes, and chat messages) with balanced contrast in both light and dark themes',
+      'Added a dedicated one-click Publish to Video Gallery card, a grouped download recording section, a full-width Close Studio button, and a Wrapped header badge',
+    ],
+  },
   {
     version: '1.42.1',
     releaseDate: '2027-01-01',

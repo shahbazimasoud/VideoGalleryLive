@@ -1531,32 +1531,45 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
                     ? 'Go Live to Channel'
                     : 'شروع پخش زنده در کانال'}
                 </h2>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                    isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-zinc-200'
-                  }`}
-                >
-                  {deviceKind === 'mobile' ? (
-                    <Smartphone className="w-3 h-3" />
-                  ) : (
-                    <Laptop className="w-3 h-3" />
-                  )}
-                  <span>
-                    {deviceKind === 'mobile'
-                      ? isEn
-                        ? 'Mobile Camera'
-                        : 'گوشی موبایل'
-                      : isEn
-                      ? 'Laptop / Desktop'
-                      : 'لپ‌تاپ / دسکتاپ'}
+                {stage === 'ended' ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 text-[10px] font-bold">
+                    <Check className="w-3 h-3" />
+                    <span>{isEn ? 'WRAPPED' : 'پایان‌یافته'}</span>
                   </span>
-                </span>
+                ) : (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      isLightMode ? 'bg-slate-200 text-slate-700' : 'bg-white/10 text-zinc-200'
+                    }`}
+                  >
+                    {deviceKind === 'mobile' ? (
+                      <Smartphone className="w-3 h-3" />
+                    ) : (
+                      <Laptop className="w-3 h-3" />
+                    )}
+                    <span>
+                      {deviceKind === 'mobile'
+                        ? isEn
+                          ? 'Mobile Camera'
+                          : 'گوشی موبایل'
+                        : isEn
+                        ? 'Laptop / Desktop'
+                        : 'لپ‌تاپ / دسکتاپ'}
+                    </span>
+                  </span>
+                )}
               </div>
-              {stage === 'live' && activeStream && (
+              {stage === 'ended' ? (
+                <p className={`text-[11px] truncate ${mutedText}`}>
+                  {isEn
+                    ? 'Review broadcast stats, replay video, download recording, or publish directly to your gallery'
+                    : 'مرور آمار برنامه، بازپخش ویدیو، دانلود فایل ضبط‌شده و انتشار مستقیم در گالری ویدیو'}
+                </p>
+              ) : stage === 'live' && activeStream ? (
                 <p className={`text-[11px] truncate ${mutedText}`}>
                   {activeStream.title} · {activeStream.categoryName}
                 </p>
-              )}
+              ) : null}
             </div>
           </div>
 
@@ -1595,102 +1608,301 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
         {/* Body */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
           {stage === 'ended' ? (
-            <div className="max-w-lg mx-auto py-6 text-center space-y-5">
-              <div className="w-16 h-16 rounded-2xl bg-rose-600/15 text-rose-500 flex items-center justify-center mx-auto">
-                <Check className="w-8 h-8" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-lg font-bold">
-                  {isEn ? 'Your live broadcast has ended' : 'پخش زنده شما با موفقیت پایان یافت'}
-                </h3>
-                {endedSummary && (
-                  <p className={`text-sm ${mutedText}`}>
-                    {endedSummary.title} — {endedSummary.categoryName}
-                  </p>
-                )}
-              </div>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              {/* Left Column: Video Replay Showcase Stage */}
+              <div className="lg:col-span-7 flex flex-col">
+                {recordedUrl ? (
+                  <div className="live-player-ui relative flex-1 rounded-3xl overflow-hidden border border-rose-500/30 shadow-2xl shadow-rose-950/20 bg-[#0b0d14] min-h-[340px] flex flex-col">
+                    <div className="px-4 py-3 bg-gradient-to-b from-black/80 to-black/30 border-b border-white/10 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold text-white truncate">
+                          {endedSummary?.title || activeStream?.title || (isEn ? 'Live Video Recording' : 'ضبط پخش زنده ویدیویی')}
+                        </div>
+                        {(endedSummary?.categoryName || activeStream?.categoryName) && (
+                          <div className="text-[11px] text-zinc-300 truncate">
+                            {endedSummary?.categoryName || activeStream?.categoryName}
+                          </div>
+                        )}
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-white shrink-0">
+                        <VideoIcon className="w-3 h-3 text-rose-400" />
+                        <span>{isEn ? 'Replay' : 'بازپخش'}</span>
+                      </span>
+                    </div>
 
-              <div className="grid grid-cols-3 gap-3">
-                <div className={`p-3 rounded-xl border ${cardBg}`}>
-                  <Clock className="w-4 h-4 mx-auto mb-1 text-blue-500" />
-                  <div className="text-base font-bold tabular-nums">
-                    {formatLiveDuration(endedSummary?.durationSeconds ?? elapsedSeconds)}
+                    <div className="relative flex-1 min-h-[260px] bg-black flex items-center justify-center">
+                      <video
+                        controls
+                        playsInline
+                        src={recordedUrl}
+                        poster={endedSummary?.previewImageDataUrl || activeStream?.previewImageDataUrl || undefined}
+                        className="w-full h-full max-h-[460px] object-contain bg-black"
+                      />
+                    </div>
+
+                    <div className="px-4 py-2.5 bg-black/70 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-zinc-300 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Radio className="w-3.5 h-3.5 text-rose-400" />
+                        <span>
+                          {isEn
+                            ? `Studio Recording · ${recordedExt.toUpperCase()}`
+                            : `ضبط استودیویی · ${recordedExt.toUpperCase()}`}
+                        </span>
+                      </span>
+                      <span>
+                        {formatLiveDuration(endedSummary?.durationSeconds ?? elapsedSeconds)}
+                      </span>
+                    </div>
                   </div>
-                  <div className={`text-[11px] ${mutedText}`}>{isEn ? 'Duration' : 'مدت پخش'}</div>
-                </div>
-                <div className={`p-3 rounded-xl border ${cardBg}`}>
-                  <Eye className="w-4 h-4 mx-auto mb-1 text-emerald-500" />
-                  <div className="text-base font-bold tabular-nums">
-                    {endedSummary?.peakViewers ?? peakViewers}
-                  </div>
-                  <div className={`text-[11px] ${mutedText}`}>{isEn ? 'Peak viewers' : 'اوج بیننده'}</div>
-                </div>
-                <div className={`p-3 rounded-xl border ${cardBg}`}>
-                  <Heart className="w-4 h-4 mx-auto mb-1 text-rose-500" />
-                  <div className="text-base font-bold tabular-nums">
-                    {endedSummary?.likesCount ?? likesCount}
-                  </div>
-                  <div className={`text-[11px] ${mutedText}`}>{isEn ? 'Likes' : 'لایک‌ها'}</div>
-                </div>
-              </div>
-
-              {publishError && (
-                <div className="max-w-md mx-auto rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-500 text-xs px-3 py-2">
-                  {publishError}
-                </div>
-              )}
-
-              {publishedVideoId && (
-                <div className="max-w-md mx-auto rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-500 text-xs font-semibold px-3.5 py-2.5 flex items-center justify-center gap-2">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>
-                    {isEn
-                      ? 'Published to the Video Gallery successfully!'
-                      : 'با موفقیت همراه با کاور و توضیحات در گالری ویدیو منتشر شد!'}
-                  </span>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-center gap-2.5">
-                {endedSummary?.hasRecording && !publishedVideoId && (
-                  <button
-                    type="button"
-                    onClick={() => void handlePublishToGallery()}
-                    disabled={publishingBusy}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-sm font-bold shadow-sm transition cursor-pointer"
-                  >
-                    {publishingBusy ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <UploadCloud className="w-4 h-4" />
+                ) : (
+                  <div className="live-player-ui relative flex-1 rounded-3xl overflow-hidden border border-rose-500/30 bg-gradient-to-br from-[#2b1020] via-[#14111b] to-[#080a12] p-8 flex flex-col items-center justify-center text-center text-white min-h-[340px] shadow-2xl shadow-rose-950/20">
+                    {(endedSummary?.previewImageDataUrl || activeStream?.previewImageDataUrl) && (
+                      <img
+                        src={endedSummary?.previewImageDataUrl || activeStream?.previewImageDataUrl || ''}
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-cover opacity-20 blur-2xl scale-110 pointer-events-none"
+                      />
                     )}
-                    <span>
-                      {publishingBusy
-                        ? isEn ? 'Publishing...' : 'در حال انتشار...'
-                        : isEn ? 'Publish to Video Gallery' : 'انتشار در گالری ویدیو'}
-                    </span>
-                  </button>
-                )}
-
-                {recordedUrl && (
-                  <a
-                    href={recordedUrl}
-                    download={`live-${endedSummary?.id || Date.now()}.${recordedExt}`}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition"
-                  >
-                    <Download className="w-4 h-4" />
-                    <span>{isEn ? 'Download Recorded Replay' : 'دانلود فایل ضبط‌شده لایو'}</span>
-                  </a>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -top-20 -end-20 w-64 h-64 rounded-full bg-rose-500/20 blur-3xl"
+                    />
+                    <div className="relative z-10 flex flex-col items-center gap-4 max-w-sm">
+                      <div className="relative w-28 h-28 rounded-3xl border-2 border-rose-400/50 bg-rose-600/25 flex items-center justify-center overflow-hidden shadow-2xl">
+                        {endedSummary?.previewImageDataUrl || activeStream?.previewImageDataUrl ? (
+                          <img
+                            src={endedSummary?.previewImageDataUrl || activeStream?.previewImageDataUrl || ''}
+                            alt=""
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <VideoIcon className="w-11 h-11 text-rose-200" />
+                        )}
+                      </div>
+                      <div className="space-y-1.5">
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold text-white backdrop-blur-sm">
+                          <Check className="w-3 h-3 text-emerald-300" />
+                          <span className="text-white">
+                            {endedSummary?.hasRecording
+                              ? isEn ? 'Saved on Server' : 'ذخیره‌شده روی سرور'
+                              : isEn ? 'Broadcast Complete' : 'پخش به پایان رسید'}
+                          </span>
+                        </span>
+                        <h3 className="text-lg font-extrabold text-white line-clamp-2 pt-1">
+                          {endedSummary?.title || activeStream?.title || (isEn ? 'Live Broadcast Session' : 'پخش زنده ویدیویی')}
+                        </h3>
+                        {(endedSummary?.categoryName || activeStream?.categoryName) && (
+                          <p className="text-xs text-rose-200/85">
+                            {endedSummary?.categoryName || activeStream?.categoryName}
+                          </p>
+                        )}
+                      </div>
+                      {!endedSummary?.hasRecording && (
+                        <p className="text-[11px] text-white/65 leading-relaxed">
+                          {isEn
+                            ? 'No video recording was captured for this session.'
+                            : 'فایل ویدیویی برای این نشست ضبط نشده است.'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
 
-              <div className="flex items-center justify-center gap-2 pt-1">
+              {/* Right Column: Broadcast Summary, Stats & Actions */}
+              <div className="lg:col-span-5 flex flex-col justify-between gap-4">
+                <div className="space-y-4">
+                  {/* Wrap-up Title Block */}
+                  <div
+                    className={`rounded-2xl border p-4 flex items-start gap-3 ${
+                      isLightMode
+                        ? 'bg-emerald-50/70 border-emerald-200/90'
+                        : 'bg-emerald-500/[0.07] border-emerald-500/25'
+                    }`}
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-md shadow-emerald-600/25">
+                      <Check className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <h3 className={`text-sm font-extrabold ${isLightMode ? 'text-slate-900' : 'text-white'}`}>
+                        {isEn ? 'Live Broadcast Ended Successfully' : 'پخش زنده ویدیویی با موفقیت پایان یافت'}
+                      </h3>
+                      <p className={`text-xs truncate ${isLightMode ? 'text-slate-600' : 'text-zinc-300'}`}>
+                        {endedSummary?.title || activeStream?.title || (isEn ? 'Video Broadcast' : 'برنامه ویدیویی')}
+                      </p>
+                      {(endedSummary?.categoryName || activeStream?.categoryName) && (
+                        <p className={`text-[11px] ${isLightMode ? 'text-emerald-700' : 'text-emerald-300/90'}`}>
+                          {endedSummary?.categoryName || activeStream?.categoryName}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* KPI Metrics Grid */}
+                  <div className="grid grid-cols-2 gap-2.5 tabular-nums">
+                    <div className={`rounded-2xl border p-3.5 flex items-center gap-3 ${cardBg}`}>
+                      <span className="w-9 h-9 rounded-xl bg-blue-500/15 text-blue-500 flex items-center justify-center shrink-0">
+                        <Clock className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black leading-tight">
+                          {formatLiveDuration(endedSummary?.durationSeconds ?? elapsedSeconds)}
+                        </div>
+                        <div className={`text-[10px] font-medium ${mutedText}`}>
+                          {isEn ? 'Duration' : 'مدت پخش'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className={`rounded-2xl border p-3.5 flex items-center gap-3 ${cardBg}`}>
+                      <span className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+                        <Users className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black leading-tight">
+                          {endedSummary?.peakViewers ?? peakViewers}
+                        </div>
+                        <div className={`text-[10px] font-medium ${mutedText}`}>
+                          {isEn ? 'Peak Viewers' : 'اوج بیننده'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className={`rounded-2xl border p-3.5 flex items-center gap-3 ${cardBg}`}>
+                      <span className="w-9 h-9 rounded-xl bg-rose-500/15 text-rose-500 flex items-center justify-center shrink-0">
+                        <Heart className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black leading-tight">
+                          {endedSummary?.likesCount ?? likesCount}
+                        </div>
+                        <div className={`text-[10px] font-medium ${mutedText}`}>
+                          {isEn ? 'Likes' : 'تعداد لایک'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className={`rounded-2xl border p-3.5 flex items-center gap-3 ${cardBg}`}>
+                      <span className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-500 flex items-center justify-center shrink-0">
+                        <MessageSquare className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black leading-tight">{chatMessages.length}</div>
+                        <div className={`text-[10px] font-medium ${mutedText}`}>
+                          {isEn ? 'Messages' : 'پیام چت'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Publish Card */}
+                  {endedSummary?.hasRecording && (
+                    <div
+                      className={`rounded-2xl border p-4 space-y-3 ${
+                        publishedVideoId
+                          ? isLightMode
+                            ? 'bg-emerald-50 border-emerald-200'
+                            : 'bg-emerald-500/10 border-emerald-500/30'
+                          : isLightMode
+                          ? 'bg-rose-50/70 border-rose-200'
+                          : 'bg-rose-500/[0.08] border-rose-500/25'
+                      }`}
+                    >
+                      {publishError && (
+                        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 text-rose-500 text-[11px] px-3 py-2 flex items-center gap-2">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{publishError}</span>
+                        </div>
+                      )}
+
+                      {publishedVideoId ? (
+                        <div className="flex items-start gap-2.5">
+                          <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                            <Check className="w-4 h-4" />
+                          </span>
+                          <div className="space-y-0.5">
+                            <div className={`text-xs font-extrabold ${isLightMode ? 'text-emerald-800' : 'text-emerald-300'}`}>
+                              {isEn ? 'Published to Video Gallery' : 'در گالری ویدیو منتشر شد'}
+                            </div>
+                            <p className={`text-[11px] leading-relaxed ${isLightMode ? 'text-emerald-700' : 'text-emerald-200/80'}`}>
+                              {isEn
+                                ? 'Saved to your channel with its cover, title, and description.'
+                                : 'همراه با کاور، عنوان و توضیحات در همان کانال ثبت شد.'}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="space-y-0.5">
+                            <div className={`text-xs font-extrabold ${isLightMode ? 'text-rose-950' : 'text-white'}`}>
+                              {isEn ? 'Publish to Video Gallery' : 'انتشار فوری در گالری ویدیو'}
+                            </div>
+                            <p className={`text-[11px] leading-relaxed ${mutedText}`}>
+                              {isEn
+                                ? 'Publish this live recording with its cover, title, and description in one click.'
+                                : 'فایل ضبط‌شده را با یک کلیک همراه کاور، عنوان و توضیحات در همان کانال منتشر کنید.'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handlePublishToGallery()}
+                            disabled={publishingBusy}
+                            className="w-full h-10 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 hover:from-rose-500 hover:to-orange-500 disabled:opacity-60 text-white text-xs font-bold shadow-lg shadow-rose-600/25 transition cursor-pointer"
+                          >
+                            {publishingBusy ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <UploadCloud className="w-4 h-4" />
+                            )}
+                            <span>
+                              {publishingBusy
+                                ? isEn ? 'Publishing...' : 'در حال انتشار...'
+                                : isEn ? 'Publish to Video Gallery' : 'انتشار در گالری ویدیو'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Download Section */}
+                  {recordedUrl && (
+                    <div className={`rounded-2xl border p-3.5 space-y-2.5 ${cardBg}`}>
+                      <div className={`text-[11px] font-bold flex items-center gap-1.5 ${mutedText}`}>
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{isEn ? 'Download Video Recording' : 'دانلود فایل ویدیویی'}</span>
+                      </div>
+                      <a
+                        href={recordedUrl}
+                        download={`live-${endedSummary?.id || Date.now()}.${recordedExt}`}
+                        className={`w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border text-[11px] font-bold transition ${
+                          isLightMode
+                            ? 'bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-600 hover:text-white hover:border-emerald-600'
+                            : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-600 hover:text-white'
+                        }`}
+                      >
+                        <Download className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {isEn
+                            ? `Download Recording (${recordedExt.toUpperCase()})`
+                            : `دانلود فایل اصلی (${recordedExt.toUpperCase()})`}
+                        </span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {/* Footer Close Action */}
                 <button
                   type="button"
                   onClick={onClose}
-                  className={`px-5 py-2 rounded-xl border text-sm font-semibold cursor-pointer ${cardBg}`}
+                  className={`w-full h-11 rounded-2xl border text-xs font-extrabold transition cursor-pointer ${
+                    isLightMode
+                      ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                      : 'bg-white/10 hover:bg-white/15 border-white/15 text-white'
+                  }`}
                 >
-                  {isEn ? 'Done' : 'بستن'}
+                  {isEn ? 'Close Studio' : 'بستن استودیو'}
                 </button>
               </div>
             </div>
