@@ -35,6 +35,44 @@ export interface LiveChatMessage {
   createdAt: string;
 }
 
+export interface LivePollOption {
+  id: string;
+  text: string;
+  votes: number;
+}
+
+export interface LivePollRecord {
+  id: string;
+  streamId: string;
+  question: string;
+  options: LivePollOption[];
+  status: 'active' | 'closed';
+  totalVotes: number;
+  createdAt: string;
+  closedAt: string | null;
+  /** Hashed voter key -> chosen optionId (never exposed directly to clients) */
+  votesByActor: Record<string, string>;
+}
+
+export interface LivePollPublicOptionDto {
+  id: string;
+  text: string;
+  votes: number;
+  percentage: number;
+}
+
+export interface LivePollPublicDto {
+  id: string;
+  streamId: string;
+  question: string;
+  options: LivePollPublicOptionDto[];
+  status: 'active' | 'closed';
+  totalVotes: number;
+  createdAt: string;
+  closedAt: string | null;
+  myOptionId: string | null;
+}
+
 export interface LiveStreamRecord {
   id: string;
   streamKind: LiveStreamKind;
@@ -77,6 +115,7 @@ export interface LiveStreamRecord {
   reminders?: LiveReminderSubscription[];
   broadcasterKeyHash: string;
   chatMessages: LiveChatMessage[];
+  polls?: LivePollRecord[];
 }
 
 export interface LiveStreamPublicDto {
@@ -132,6 +171,7 @@ export interface ViewerSession {
   lastChatAt: number;
   lastLikeAt: number;
   lastReactionAt: number;
+  lastVoteAt?: number;
   relaySubscribed?: boolean;
   mseActive?: boolean;
   needsFallback?: boolean;
@@ -582,6 +622,7 @@ export function initLiveStreams(): void {
             ? item.reminders.filter((r: any) => r && typeof r.endpoint === 'string' && r.p256dh && r.auth).slice(0, MAX_REMINDERS_PER_STREAM)
             : [],
           chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
+          polls: sanitizePersistedPolls(item.id, item.polls, changed),
           previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
         });
       }
@@ -791,6 +832,7 @@ export function createLiveStream(input: {
     previewImageDataUrl: validatePreviewFrameDataUrl(input.previewImageDataUrl),
     broadcasterKeyHash: hashBroadcasterKey(broadcasterKey),
     chatMessages: [],
+    polls: [],
   };
 
   streamsMap.set(id, record);
@@ -898,6 +940,7 @@ export function createScheduledLiveStream(input: {
     reminders: [],
     broadcasterKeyHash: hashBroadcasterKey(placeholderKey),
     chatMessages: [],
+    polls: [],
   };
 
   streamsMap.set(id, record);
@@ -1158,6 +1201,7 @@ export function endLiveStream(streamId: string): LiveStreamPublicDto | null {
       0,
       Math.round((new Date(record.endedAt).getTime() - new Date(record.startedAt).getTime()) / 1000)
     );
+    closeActivePollsOnRecord(record);
     scheduleSave();
   }
   return toPublicLiveDto(record);
@@ -1255,6 +1299,342 @@ export function deleteStreamChatMessage(streamId: string, messageId: string): bo
   const idx = record.chatMessages.findIndex((m) => m.id === messageId);
   if (idx < 0) return false;
   record.chatMessages.splice(idx, 1);
+  scheduleSave();
+  return true;
+}
+
+const MAX_POLLS_PER_STREAM = 25;
+const MIN_POLL_OPTIONS = 2;
+const MAX_POLL_OPTIONS = 6;
+const MAX_POLL_QUESTION_LEN = 200;
+const MAX_POLL_OPTION_LEN = 80;
+
+function isSafeRecordKey(key: string): boolean {
+  return Boolean(key) && key !== '__proto__' && key !== 'constructor' && key !== 'prototype';
+}
+
+function sanitizePersistedPolls(
+  streamId: string,
+  rawPolls: unknown,
+  closeActive: boolean
+): LivePollRecord[] {
+  if (!Array.isArray(rawPolls)) return [];
+  const nowIso = new Date().toISOString();
+  const out: LivePollRecord[] = [];
+  for (const raw of rawPolls.slice(0, MAX_POLLS_PER_STREAM)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const p = raw as any;
+    const id = typeof p.id === 'string' && p.id.trim() ? p.id.trim().slice(0, 80) : '';
+    const question = sanitizePlainText(p.question, MAX_POLL_QUESTION_LEN);
+    if (!id || !question || !Array.isArray(p.options)) continue;
+    const options: LivePollOption[] = [];
+    for (const rawOpt of p.options.slice(0, MAX_POLL_OPTIONS)) {
+      if (!rawOpt || typeof rawOpt !== 'object') continue;
+      const optId = typeof rawOpt.id === 'string' && rawOpt.id.trim() ? rawOpt.id.trim().slice(0, 40) : '';
+      const optText = sanitizePlainText(rawOpt.text, MAX_POLL_OPTION_LEN);
+      if (!optId || !optText) continue;
+      const votes = Math.max(0, Math.floor(Number(rawOpt.votes) || 0));
+      options.push({ id: optId, text: optText, votes });
+    }
+    if (options.length < MIN_POLL_OPTIONS) continue;
+    const votesByActor: Record<string, string> = {};
+    const validOptIds = new Set(options.map((o) => o.id));
+    if (p.votesByActor && typeof p.votesByActor === 'object' && !Array.isArray(p.votesByActor)) {
+      for (const [k, v] of Object.entries(p.votesByActor)) {
+        if (!isSafeRecordKey(k) || typeof v !== 'string' || !validOptIds.has(v)) continue;
+        votesByActor[k] = v;
+      }
+    }
+    const status: 'active' | 'closed' = !closeActive && p.status === 'active' ? 'active' : 'closed';
+    const closedAt =
+      status === 'closed'
+        ? typeof p.closedAt === 'string' && p.closedAt
+          ? p.closedAt
+          : nowIso
+        : null;
+    const totalVotes = options.reduce((sum, o) => sum + o.votes, 0);
+    out.push({
+      id,
+      streamId,
+      question,
+      options,
+      status,
+      totalVotes,
+      createdAt: typeof p.createdAt === 'string' && p.createdAt ? p.createdAt : nowIso,
+      closedAt,
+      votesByActor,
+    });
+  }
+  return out;
+}
+
+function closeActivePollsOnRecord(record: LiveStreamRecord): LivePollRecord[] {
+  if (!Array.isArray(record.polls) || record.polls.length === 0) return [];
+  const nowIso = new Date().toISOString();
+  const closed: LivePollRecord[] = [];
+  for (const poll of record.polls) {
+    if (poll.status === 'active') {
+      poll.status = 'closed';
+      poll.closedAt = nowIso;
+      closed.push(poll);
+    }
+  }
+  return closed;
+}
+
+export function computePollVoterKey(opts: {
+  userId?: string | null;
+  ipAddress?: string | null;
+  guestVoterId?: string | null;
+}): string {
+  if (opts.userId && typeof opts.userId === 'string' && opts.userId.trim()) {
+    return `u:${opts.userId.trim().slice(0, 80)}`;
+  }
+  const safeIp = String(opts.ipAddress || 'unknown').trim().slice(0, 64);
+  const safeGuest =
+    opts.guestVoterId && /^[A-Za-z0-9_-]{6,64}$/.test(opts.guestVoterId)
+      ? opts.guestVoterId
+      : 'anon';
+  const digest = crypto.createHash('sha256').update(`${safeIp}|${safeGuest}`).digest('hex').slice(0, 20);
+  return `g:${digest}`;
+}
+
+export function toPublicPoll(
+  poll: LivePollRecord,
+  voterKey?: string | null
+): LivePollPublicDto {
+  const totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
+  const myOptionId =
+    voterKey && isSafeRecordKey(voterKey) && Object.prototype.hasOwnProperty.call(poll.votesByActor, voterKey)
+      ? poll.votesByActor[voterKey] || null
+      : null;
+  return {
+    id: poll.id,
+    streamId: poll.streamId,
+    question: poll.question,
+    options: poll.options.map((o) => ({
+      id: o.id,
+      text: o.text,
+      votes: o.votes,
+      percentage: totalVotes > 0 ? Math.round((o.votes / totalVotes) * 100) : 0,
+    })),
+    status: poll.status,
+    totalVotes,
+    createdAt: poll.createdAt,
+    closedAt: poll.closedAt,
+    myOptionId,
+  };
+}
+
+export function serializeStreamPolls(
+  record: LiveStreamRecord,
+  voterKey?: string | null
+): LivePollPublicDto[] {
+  if (!Array.isArray(record.polls)) return [];
+  return record.polls.map((p) => toPublicPoll(p, voterKey));
+}
+
+export function createStreamPoll(
+  streamId: string,
+  rawQuestion: unknown,
+  rawOptions: unknown
+):
+  | { ok: true; poll: LivePollPublicDto; closedPolls: LivePollPublicDto[] }
+  | { ok: false; errorFa: string; errorEn: string } {
+  const record = streamsMap.get(streamId);
+  if (!record || record.status !== 'live') {
+    return {
+      ok: false,
+      errorFa: 'پخش زنده فعال نیست.',
+      errorEn: 'Broadcast is not currently live.',
+    };
+  }
+  if (record.streamKind !== 'podcast') {
+    return {
+      ok: false,
+      errorFa: 'نظرسنجی لحظه‌ای فقط برای پخش زنده پادکست فعال است.',
+      errorEn: 'Live polls are only available for podcast broadcasts.',
+    };
+  }
+
+  const question = sanitizePlainText(rawQuestion, MAX_POLL_QUESTION_LEN);
+  if (question.length < 2) {
+    return {
+      ok: false,
+      errorFa: 'سؤال نظرسنجی باید حداقل ۲ کاراکتر باشد.',
+      errorEn: 'Poll question must be at least 2 characters.',
+    };
+  }
+
+  if (!Array.isArray(rawOptions)) {
+    return {
+      ok: false,
+      errorFa: 'گزینه‌های نظرسنجی معتبر نیستند.',
+      errorEn: 'Poll options are invalid.',
+    };
+  }
+
+  const seenTexts = new Set<string>();
+  const options: LivePollOption[] = [];
+  for (const item of rawOptions) {
+    const text = sanitizePlainText(item, MAX_POLL_OPTION_LEN);
+    if (!text) continue;
+    const norm = text.toLowerCase();
+    if (seenTexts.has(norm)) continue;
+    seenTexts.add(norm);
+    options.push({
+      id: `opt-${options.length + 1}-${crypto.randomBytes(2).toString('hex')}`,
+      text,
+      votes: 0,
+    });
+    if (options.length >= MAX_POLL_OPTIONS) break;
+  }
+
+  if (options.length < MIN_POLL_OPTIONS) {
+    return {
+      ok: false,
+      errorFa: 'حداقل ۲ گزینه غیرتکراری وارد کنید.',
+      errorEn: 'Please provide at least 2 unique options.',
+    };
+  }
+
+  if (!Array.isArray(record.polls)) record.polls = [];
+  const closedRaw = closeActivePollsOnRecord(record);
+
+  const poll: LivePollRecord = {
+    id: `poll-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    streamId,
+    question,
+    options,
+    status: 'active',
+    totalVotes: 0,
+    createdAt: new Date().toISOString(),
+    closedAt: null,
+    votesByActor: {},
+  };
+
+  // Newest-first so polls[0] is always the latest/active poll
+  record.polls.unshift(poll);
+  if (record.polls.length > MAX_POLLS_PER_STREAM) {
+    record.polls.splice(MAX_POLLS_PER_STREAM);
+  }
+  scheduleSave();
+
+  return {
+    ok: true,
+    poll: toPublicPoll(poll, null),
+    closedPolls: closedRaw.map((p) => toPublicPoll(p, null)),
+  };
+}
+
+export function voteStreamPoll(
+  streamId: string,
+  pollId: string,
+  optionId: string,
+  voterKey: string
+):
+  | { ok: true; poll: LivePollPublicDto; alreadyVoted: boolean; myOptionId: string }
+  | { ok: false; errorFa: string; errorEn: string } {
+  const record = streamsMap.get(streamId);
+  if (!record || record.status !== 'live') {
+    return {
+      ok: false,
+      errorFa: 'این پخش زنده پایان یافته است.',
+      errorEn: 'This broadcast has ended.',
+    };
+  }
+  if (!Array.isArray(record.polls)) {
+    return {
+      ok: false,
+      errorFa: 'نظرسنجی یافت نشد.',
+      errorEn: 'Poll not found.',
+    };
+  }
+  const poll = record.polls.find((p) => p.id === pollId);
+  if (!poll) {
+    return {
+      ok: false,
+      errorFa: 'نظرسنجی یافت نشد.',
+      errorEn: 'Poll not found.',
+    };
+  }
+  if (poll.status !== 'active') {
+    return {
+      ok: false,
+      errorFa: 'این نظرسنجی بسته شده است.',
+      errorEn: 'This poll has been closed.',
+    };
+  }
+  if (!isSafeRecordKey(voterKey)) {
+    return {
+      ok: false,
+      errorFa: 'شناسه رأی‌دهنده نامعتبر است.',
+      errorEn: 'Invalid voter identifier.',
+    };
+  }
+  if (Object.prototype.hasOwnProperty.call(poll.votesByActor, voterKey)) {
+    const existingOptId = poll.votesByActor[voterKey];
+    return {
+      ok: true,
+      poll: toPublicPoll(poll, voterKey),
+      alreadyVoted: true,
+      myOptionId: existingOptId,
+    };
+  }
+  const option = poll.options.find((o) => o.id === optionId);
+  if (!option) {
+    return {
+      ok: false,
+      errorFa: 'گزینه انتخاب‌شده معتبر نیست.',
+      errorEn: 'Selected option is invalid.',
+    };
+  }
+
+  option.votes += 1;
+  poll.totalVotes = poll.options.reduce((sum, o) => sum + o.votes, 0);
+  poll.votesByActor[voterKey] = option.id;
+  scheduleSave();
+
+  return {
+    ok: true,
+    poll: toPublicPoll(poll, voterKey),
+    alreadyVoted: false,
+    myOptionId: option.id,
+  };
+}
+
+export function closeStreamPoll(
+  streamId: string,
+  pollId: string
+): LivePollPublicDto | null {
+  const record = streamsMap.get(streamId);
+  if (!record || !Array.isArray(record.polls)) return null;
+  const poll = record.polls.find((p) => p.id === pollId);
+  if (!poll) return null;
+  if (poll.status !== 'closed') {
+    poll.status = 'closed';
+    poll.closedAt = new Date().toISOString();
+    scheduleSave();
+  }
+  return toPublicPoll(poll, null);
+}
+
+export function closeActiveStreamPolls(streamId: string): LivePollPublicDto[] {
+  const record = streamsMap.get(streamId);
+  if (!record) return [];
+  const closed = closeActivePollsOnRecord(record);
+  if (closed.length > 0) {
+    scheduleSave();
+  }
+  return closed.map((p) => toPublicPoll(p, null));
+}
+
+export function deleteStreamPoll(streamId: string, pollId: string): boolean {
+  const record = streamsMap.get(streamId);
+  if (!record || !Array.isArray(record.polls)) return false;
+  const idx = record.polls.findIndex((p) => p.id === pollId);
+  if (idx < 0) return false;
+  record.polls.splice(idx, 1);
   scheduleSave();
   return true;
 }

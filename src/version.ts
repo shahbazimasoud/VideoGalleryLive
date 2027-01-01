@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.44.2';
+export const APP_VERSION = '1.45.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.45.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'افزودن نظرسنجی لحظه‌ای (Live Poll) به پخش زنده پادکست',
+    title_en: 'Add Real-Time Live Polls for Podcast Broadcasts',
+    changes: [
+      'افزودن پنل مدیریت نظرسنجی لحظه‌ای در استودیوی پخش زنده پادکست برای ساخت سؤال (۲ تا ۶ گزینه)، بستن، حذف و مشاهده لحظه‌ای درصد و تعداد آرا',
+      'افزودن کارت تعاملی رأی‌دهی و نمایش زنده نتایج برای شنوندگان با نوارهای درصدی، نمایش گزینه انتخابی کاربر، گزینه برتر و تاریخچه نظرسنجی‌های قبلی',
+      'همگام‌سازی واقعی از طریق WebSocket و ذخیره سرور-محور با جلوگیری از رأی تکراری (کلید هش‌شده رأی‌دهنده بدون افشای IP) و بستن خودکار نظرسنجی فعال هنگام پایان پخش زنده یا ایجاد سؤال جدید',
+      'نمایش نتایج نهایی نظرسنجی‌ها پس از پایان پخش در استودیو و صفحه بازپخش پادکست با پشتیبانی کامل از دوزبانگی و تم روشن/تیره',
+    ],
+    changes_en: [
+      'Added a Live Polls host panel inside the Podcast Live Studio to create questions (2–6 unique options), close, delete, and monitor real-time vote counts and percentages',
+      'Added an interactive listener poll card inside the live podcast viewer with animated result bars, personal vote indicator, winning highlight, and previous poll history',
+      'Powered by server-authoritative WebSocket events and persistent storage with duplicate-vote prevention using hashed voter keys (never exposing IPs) and automatic closure when starting a new poll or ending the stream',
+      'Preserved final poll results in both the ended studio wrap-up and podcast replay views with full bilingual and light/dark theme support',
+    ],
+  },
   {
     version: '1.44.2',
     releaseDate: '2027-01-01',

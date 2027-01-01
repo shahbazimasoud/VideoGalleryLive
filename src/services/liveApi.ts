@@ -48,6 +48,47 @@ export interface RoomListenerDto {
   joinedAt: number;
 }
 
+export interface LivePollOptionDto {
+  id: string;
+  text: string;
+  votes: number;
+  percentage: number;
+}
+
+export interface LivePollDto {
+  id: string;
+  streamId: string;
+  question: string;
+  options: LivePollOptionDto[];
+  status: 'active' | 'closed';
+  totalVotes: number;
+  createdAt: string;
+  closedAt: string | null;
+  myOptionId: string | null;
+}
+
+let memoryPollVoterId: string | null = null;
+
+export function getOrCreatePollVoterId(): string {
+  if (typeof window === 'undefined') {
+    if (!memoryPollVoterId) memoryPollVoterId = `pv-${Math.random().toString(36).slice(2, 12)}`;
+    return memoryPollVoterId;
+  }
+  try {
+    const key = 'vg_live_poll_voter_id';
+    const existing = localStorage.getItem(key);
+    if (existing && /^[A-Za-z0-9_-]{8,64}$/.test(existing)) return existing;
+    const created = `pv-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    localStorage.setItem(key, created);
+    return created;
+  } catch {
+    if (!memoryPollVoterId) {
+      memoryPollVoterId = `pv-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    }
+    return memoryPollVoterId;
+  }
+}
+
 export interface LiveStreamDto {
   id: string;
   streamKind?: LiveStreamKind;
@@ -336,14 +377,19 @@ export async function deleteManageLiveCommentApi(
   return parseJson(res);
 }
 
-export async function fetchLiveStreamDetail(streamId: string): Promise<{
+export async function fetchLiveStreamDetail(
+  streamId: string,
+  voterId?: string
+): Promise<{
   stream: LiveStreamDto;
   chatMessages: LiveChatMessageDto[];
+  polls?: LivePollDto[];
   iceServers: RTCIceServer[];
   useRelayOnly?: boolean;
   viewerIp?: string;
 }> {
-  const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}`, {
+  const qs = voterId ? `?voterId=${encodeURIComponent(voterId)}` : '';
+  const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}${qs}`, {
     headers: authHeaders(false),
   });
   return parseJson(res);

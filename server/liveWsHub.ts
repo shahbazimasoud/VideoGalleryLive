@@ -7,7 +7,12 @@ import {
   ActiveRoomRuntime,
   appendRecordingChunk,
   appendStreamChatMessage,
+  closeActiveStreamPolls,
+  closeStreamPoll,
+  computePollVoterKey,
+  createStreamPoll,
   DEFAULT_LIVE_REACTIONS,
+  deleteStreamPoll,
   endLiveStream,
   finalizeRecording,
   getOrCreateRoom,
@@ -19,10 +24,12 @@ import {
   openRecordingStream,
   recordStreamPreviewFrame,
   sanitizePlainText,
+  serializeStreamPolls,
   toPublicChatMessage,
   toPublicLiveDto,
   verifyBroadcasterKey,
   ViewerSession,
+  voteStreamPoll,
 } from './liveService';
 
 // Binary WS relay packet magic bytes (eliminates base64 + JSON overhead for ~33% faster live video)
@@ -39,6 +46,7 @@ interface ExtendedWs extends WebSocket {
   role?: 'broadcaster' | 'viewer' | null;
   streamId?: string | null;
   viewerId?: string | null;
+  voterKey?: string | null;
   userId?: string | null;
   displayName?: string;
   isAuthenticated?: boolean;
@@ -360,8 +368,16 @@ function subscribeViewerToRelay(
 
 export function notifyStreamEnded(streamId: string): void {
   finalizeRecording(streamId);
+  const closedPolls = closeActiveStreamPolls(streamId);
   const dto = endLiveStream(streamId);
   if (!dto) return;
+  for (const cp of closedPolls) {
+    broadcastRoomEvent(streamId, {
+      type: 'poll:updated',
+      streamId,
+      poll: cp,
+    });
+  }
   broadcastRoomEvent(streamId, { type: 'live:ended', streamId, stream: dto });
   broadcastLobbyEvent('live:ended', dto);
   const room = getRoom(streamId);
@@ -641,6 +657,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           viewerIds: Array.from(room.viewers.keys()),
           listeners: serializeRoomListeners(room),
           cohosts: serializeCoHosts(room),
+          polls: serializeStreamPolls(record, null),
           // Broadcaster studio is authenticated host: receives comments including IP
           chatMessages: record.chatMessages.slice(-100),
           relayActive: countRelaySubscribers(room) > 0,
@@ -825,6 +842,13 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         ws.role = 'viewer';
         ws.streamId = streamId;
         ws.viewerId = viewerId;
+        const rawPollVoterId = sanitizePlainText(msg?.voterId, 64);
+        const voterKey = computePollVoterKey({
+          userId: auth.authenticated ? auth.userId : null,
+          ipAddress: ws.clientIp || '127.0.0.1',
+          guestVoterId: rawPollVoterId || viewerId,
+        });
+        ws.voterKey = voterKey;
         ws.userId = auth.userId;
         ws.displayName = displayName;
         ws.isAuthenticated = auth.authenticated;
@@ -860,6 +884,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           viewerIp: ws.clientIp || '127.0.0.1',
           stream: dto,
           cohosts: serializeCoHosts(room),
+          polls: serializeStreamPolls(record, voterKey),
           // Never expose commenter IP addresses to public viewers
           chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
         });
@@ -1298,6 +1323,120 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
             streamId: ws.streamId,
             viewerId: ws.viewerId,
             candidate: msg.candidate,
+          });
+        }
+        return;
+      }
+
+      // ---- Podcast Live Polls (Host: create/close/delete, Listeners: vote) ----
+      if (type === 'host:poll_create') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const res = createStreamPoll(ws.streamId, msg?.question, msg?.options);
+        if ('errorFa' in res) {
+          safeSend(ws, {
+            type: 'poll:error',
+            streamId: ws.streamId,
+            errorFa: res.errorFa,
+            errorEn: res.errorEn,
+          });
+          return;
+        }
+        for (const closed of res.closedPolls) {
+          broadcastRoomEvent(ws.streamId, {
+            type: 'poll:updated',
+            streamId: ws.streamId,
+            poll: closed,
+          });
+        }
+        broadcastRoomEvent(ws.streamId, {
+          type: 'poll:created',
+          streamId: ws.streamId,
+          poll: res.poll,
+        });
+        return;
+      }
+
+      if (type === 'host:poll_close') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const pollId = sanitizePlainText(msg?.pollId, 80);
+        if (!pollId) return;
+        const updated = closeStreamPoll(ws.streamId, pollId);
+        if (updated) {
+          broadcastRoomEvent(ws.streamId, {
+            type: 'poll:updated',
+            streamId: ws.streamId,
+            poll: updated,
+          });
+        }
+        return;
+      }
+
+      if (type === 'host:poll_delete') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const pollId = sanitizePlainText(msg?.pollId, 80);
+        if (!pollId) return;
+        if (deleteStreamPoll(ws.streamId, pollId)) {
+          broadcastRoomEvent(ws.streamId, {
+            type: 'poll:deleted',
+            streamId: ws.streamId,
+            pollId,
+          });
+        }
+        return;
+      }
+
+      if (type === 'poll:vote') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const viewer = room?.viewers.get(ws.viewerId);
+        if (!room || !viewer) return;
+
+        const now = Date.now();
+        if (viewer.lastVoteAt && now - viewer.lastVoteAt < 250) return;
+        viewer.lastVoteAt = now;
+
+        const pollId = sanitizePlainText(msg?.pollId, 80);
+        const optionId = sanitizePlainText(msg?.optionId, 40);
+        if (!pollId || !optionId) return;
+
+        const voterKey =
+          ws.voterKey ||
+          computePollVoterKey({
+            userId: ws.userId,
+            ipAddress: ws.clientIp || '127.0.0.1',
+            guestVoterId: ws.viewerId,
+          });
+
+        const res = voteStreamPoll(ws.streamId, pollId, optionId, voterKey);
+        if ('errorFa' in res) {
+          safeSend(ws, {
+            type: 'poll:error',
+            streamId: ws.streamId,
+            pollId,
+            errorFa: res.errorFa,
+            errorEn: res.errorEn,
+          });
+          return;
+        }
+        safeSend(ws, {
+          type: 'poll:vote_ack',
+          streamId: ws.streamId,
+          pollId,
+          myOptionId: res.myOptionId,
+          alreadyVoted: res.alreadyVoted,
+        });
+        if (!res.alreadyVoted) {
+          // Strip per-voter choice before broadcasting aggregate results to the entire room
+          broadcastRoomEvent(ws.streamId, {
+            type: 'poll:updated',
+            streamId: ws.streamId,
+            poll: { ...res.poll, myOptionId: null },
           });
         }
         return;

@@ -44,6 +44,7 @@ import {
   listConnectedMediaDevices,
   LiveChannelOption,
   LiveChatMessageDto,
+  LivePollDto,
   LiveStreamDto,
   LiveStreamVisibility,
   MediaDeviceOption,
@@ -60,6 +61,7 @@ import {
 } from './PodcastAudioVisuals';
 import { PodcastSoundboardPanel } from './PodcastSoundboardPanel';
 import { PodcastCoHostsPanel } from './PodcastCoHostsPanel';
+import { PodcastLivePollsPanel } from './PodcastLivePollsPanel';
 import {
   BUILT_IN_SOUNDBOARD_TRACKS,
   PodcastAudioMixer,
@@ -374,6 +376,10 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [roomListeners, setRoomListeners] = useState<RoomListenerDto[]>([]);
   const [guestGains, setGuestGains] = useState<Record<string, number>>({});
 
+  // Live Polls
+  const [polls, setPolls] = useState<LivePollDto[]>([]);
+  const [pollError, setPollError] = useState<string | null>(null);
+
   // Refs
   const streamRef = useRef<MediaStream | null>(null);
   const mixerRef = useRef<PodcastAudioMixer | null>(null);
@@ -609,6 +615,8 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     setCohosts([]);
     setRoomListeners([]);
     setGuestGains({});
+    setPolls([]);
+    setPollError(null);
     closeAllGuestPeers();
     recordedChunksRef.current = [];
     setLoadingChannels(true);
@@ -924,6 +932,8 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       setCohosts([]);
       setRoomListeners([]);
       setGuestGains({});
+      setPolls([]);
+      setPollError(null);
       closeAllGuestPeers();
       if (Array.isArray(created.iceServers) && created.iceServers.length > 0) {
         iceServersRef.current = created.iceServers;
@@ -966,6 +976,9 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
           }
           if (Array.isArray(msg.listeners)) {
             setRoomListeners(msg.listeners);
+          }
+          if (Array.isArray(msg.polls)) {
+            setPolls(msg.polls);
           }
           if (coverDataUrlRef.current) {
             try {
@@ -1115,6 +1128,32 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
           if (typeof msg.stream.allowReactions === 'boolean') setAllowReactions(msg.stream.allowReactions);
           if (typeof msg.stream.allowGuestRequests === 'boolean') setAllowGuestRequests(msg.stream.allowGuestRequests);
           if (typeof msg.stream.showOnHome === 'boolean') setShowOnHome(msg.stream.showOnHome);
+        } else if (msg.type === 'poll:created' && msg.poll) {
+          const incoming: LivePollDto = msg.poll;
+          setPollError(null);
+          setPolls((prev) => {
+            if (prev.some((p) => p.id === incoming.id)) return prev;
+            return [
+              incoming,
+              ...prev.map((p) =>
+                p.status === 'active'
+                  ? { ...p, status: 'closed' as const, closedAt: incoming.createdAt }
+                  : p
+              ),
+            ];
+          });
+        } else if (msg.type === 'poll:updated' && msg.poll) {
+          const incoming: LivePollDto = msg.poll;
+          setPolls((prev) => {
+            if (!prev.some((p) => p.id === incoming.id)) return [incoming, ...prev];
+            return prev.map((p) => (p.id === incoming.id ? incoming : p));
+          });
+        } else if (msg.type === 'poll:deleted' && msg.pollId) {
+          setPolls((prev) => prev.filter((p) => p.id !== msg.pollId));
+        } else if (msg.type === 'poll:error') {
+          setPollError(
+            String(isEn ? msg.errorEn || msg.errorFa || 'Poll error.' : msg.errorFa || msg.errorEn || 'خطا در نظرسنجی.')
+          );
         } else if (msg.type === 'error' && msg.message) {
           setError(String(msg.message));
         }
@@ -1256,6 +1295,28 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     setGuestGains((prev) => ({ ...prev, [viewerId]: clamped }));
     mixerRef.current?.setRemoteGain(viewerId, clamped);
   }, []);
+
+  const handleCreatePoll = useCallback(
+    (question: string, options: string[]) => {
+      setPollError(null);
+      handleSendHostWs({ type: 'host:poll_create', question, options });
+    },
+    [handleSendHostWs]
+  );
+
+  const handleClosePoll = useCallback(
+    (pollId: string) => {
+      handleSendHostWs({ type: 'host:poll_close', pollId });
+    },
+    [handleSendHostWs]
+  );
+
+  const handleDeletePoll = useCallback(
+    (pollId: string) => {
+      handleSendHostWs({ type: 'host:poll_delete', pollId });
+    },
+    [handleSendHostWs]
+  );
 
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -2014,6 +2075,19 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                   togglingGuestRequests={togglingMeta === 'guests'}
                 />
 
+                <PodcastLivePollsPanel
+                  isLightMode={isLightMode}
+                  isEn={isEn}
+                  isRtl={isRtl}
+                  polls={polls}
+                  isLive={true}
+                  pollError={pollError}
+                  onClearError={() => setPollError(null)}
+                  onCreatePoll={handleCreatePoll}
+                  onClosePoll={handleClosePoll}
+                  onDeletePoll={handleDeletePoll}
+                />
+
                 {/* Live Chat Panel */}
                 <div className={`rounded-2xl border flex flex-col h-[340px] lg:h-[360px] overflow-hidden ${cardBg}`}>
                 <div className={`px-3.5 py-2.5 border-b flex items-center justify-between text-xs font-bold ${isLightMode ? 'border-slate-200' : 'border-white/10'}`}>
@@ -2343,6 +2417,19 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                         )}
                       </div>
                     </div>
+                  )}
+
+                  {polls.length > 0 && (
+                    <PodcastLivePollsPanel
+                      isLightMode={isLightMode}
+                      isEn={isEn}
+                      isRtl={isRtl}
+                      polls={polls}
+                      isLive={false}
+                      onCreatePoll={() => {}}
+                      onClosePoll={() => {}}
+                      onDeletePoll={() => {}}
+                    />
                   )}
                 </div>
 

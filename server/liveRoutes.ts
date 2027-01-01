@@ -32,6 +32,7 @@ import {
 } from './podcastService';
 import {
   clampReminderLeadMinutes,
+  computePollVoterKey,
   createLiveStream,
   createScheduledLiveStream,
   deleteLiveStreamRecord,
@@ -48,6 +49,7 @@ import {
   PRESET_LIVE_REACTIONS,
   removeStreamReminder,
   saveStreamReminder,
+  serializeStreamPolls,
   startScheduledLiveStream,
   toPublicChatMessage,
   toPublicLiveDto,
@@ -453,11 +455,22 @@ liveRouter.get('/live/public/streams/:id', async (req: Request, res: Response) =
       return res.status(401).json({ success: false, error: 'برای مشاهده این پخش زنده باید وارد شوید.' });
     }
     const iceCfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
+    const viewerIp = extractClientIp(req);
+    const guestVoterId = typeof req.query.voterId === 'string' ? req.query.voterId.trim() : '';
+    const voterKey =
+      actor || guestVoterId
+        ? computePollVoterKey({
+            userId: actor?.userId || null,
+            ipAddress: viewerIp,
+            guestVoterId: guestVoterId || null,
+          })
+        : null;
     return res.json({
       success: true,
-      viewerIp: extractClientIp(req),
+      viewerIp,
       stream: toPublicLiveDto(record),
       chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
+      polls: serializeStreamPolls(record, voterKey),
       iceServers: iceCfg.iceServers,
       useRelayOnly: iceCfg.useRelayOnly,
     });

@@ -39,8 +39,10 @@ import {
   fetchLiveStreamDetail,
   formatLiveDuration,
   getLiveWsUrl,
+  getOrCreatePollVoterId,
   likeLiveStreamApi,
   LiveChatMessageDto,
+  LivePollDto,
   LiveStreamDto,
   WS_BIN_FRAME_JPEG,
   WS_BIN_MSE_CHUNK,
@@ -61,6 +63,7 @@ import {
   LiveAudioReplaySnapshot,
   PodcastAudioReplayPlayer,
 } from '../podcasts/PodcastAudioVisuals';
+import { ListenerLivePollCard } from '../podcasts/ListenerLivePollCard';
 import { useScrollLock } from '../../utils/useScrollLock';
 
 export interface LiveAudioPlaybackSnapshot {
@@ -194,6 +197,12 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const [guestSelfMuted, setGuestSelfMuted] = useState(false);
   const [hostMutedNotice, setHostMutedNotice] = useState(false);
   const [invitedByHostName, setInvitedByHostName] = useState<string | null>(null);
+
+  // Podcast Live Polls state
+  const [polls, setPolls] = useState<LivePollDto[]>([]);
+  const [votingOptionKey, setVotingOptionKey] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const pollVoterIdRef = useRef<string>(getOrCreatePollVoterId());
 
   // Scheduled live waiting room state
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -890,6 +899,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             type: 'viewer:join',
             streamId,
             viewerId: viewerIdRef.current,
+            voterId: pollVoterIdRef.current,
             displayName: guestName.trim() || undefined,
             token: getAuthToken(),
           })
@@ -971,6 +981,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           }
           if (Array.isArray(msg.cohosts)) {
             setCohosts(msg.cohosts);
+          }
+          if (Array.isArray(msg.polls)) {
+            setPolls(msg.polls);
           }
           if (msg.stream.previewImageDataUrl && !hasLiveFrameRef.current) {
             void drawFrameToCanvas(msg.stream.previewImageDataUrl);
@@ -1270,6 +1283,55 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           setChatMessages((prev) =>
             prev.some((m) => m.id === msg.message.id) ? prev : [...prev.slice(-199), msg.message]
           );
+          return;
+        }
+        if (msg.type === 'poll:created' && msg.poll) {
+          const incoming: LivePollDto = msg.poll;
+          setPollError(null);
+          setPolls((prev) => {
+            if (prev.some((p) => p.id === incoming.id)) return prev;
+            return [
+              incoming,
+              ...prev.map((p) =>
+                p.status === 'active'
+                  ? { ...p, status: 'closed' as const, closedAt: incoming.createdAt }
+                  : p
+              ),
+            ];
+          });
+          return;
+        }
+        if (msg.type === 'poll:updated' && msg.poll) {
+          const incoming: LivePollDto = msg.poll;
+          setPolls((prev) => {
+            if (!prev.some((p) => p.id === incoming.id)) return [incoming, ...prev];
+            return prev.map((p) =>
+              p.id === incoming.id
+                ? { ...incoming, myOptionId: p.myOptionId ?? incoming.myOptionId ?? null }
+                : p
+            );
+          });
+          return;
+        }
+        if (msg.type === 'poll:deleted' && msg.pollId) {
+          setPolls((prev) => prev.filter((p) => p.id !== msg.pollId));
+          return;
+        }
+        if (msg.type === 'poll:vote_ack' && msg.pollId) {
+          setVotingOptionKey(null);
+          setPollError(null);
+          setPolls((prev) =>
+            prev.map((p) =>
+              p.id === msg.pollId ? { ...p, myOptionId: msg.myOptionId || p.myOptionId } : p
+            )
+          );
+          return;
+        }
+        if (msg.type === 'poll:error') {
+          setVotingOptionKey(null);
+          setPollError(
+            String(isEn ? msg.errorEn || msg.errorFa || 'Poll error.' : msg.errorFa || msg.errorEn || 'خطا در نظرسنجی.')
+          );
         }
       };
 
@@ -1290,7 +1352,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
 
     const loadAndConnect = async () => {
       try {
-        const detail = await fetchLiveStreamDetail(streamId);
+        const detail = await fetchLiveStreamDetail(streamId, pollVoterIdRef.current);
         if (!active) return;
         setStream(detail.stream);
         streamEndedRef.current = detail.stream.status === 'ended';
@@ -1298,6 +1360,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         setLikesCount(detail.stream.likesCount);
         setBroadcasterOnline(detail.stream.broadcasterOnline);
         setChatMessages(detail.chatMessages || []);
+        setPolls(Array.isArray(detail.polls) ? detail.polls : []);
         setElapsedSeconds(detail.stream.durationSeconds || 0);
         if (typeof detail.viewerIp === 'string' && detail.viewerIp.trim()) {
           setViewerIp(detail.viewerIp.trim());
@@ -1751,6 +1814,25 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     );
     setChatInput('');
   };
+
+  const handleVotePoll = useCallback(
+    (pollId: string, optionId: string) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        setPollError(
+          isEn ? 'Reconnecting to live stream — please try again.' : 'ارتباط زنده در حال برقراری است، دوباره تلاش کنید.'
+        );
+        return;
+      }
+      setPollError(null);
+      setVotingOptionKey(`${pollId}:${optionId}`);
+      ws.send(JSON.stringify({ type: 'poll:vote', streamId, pollId, optionId }));
+      window.setTimeout(() => {
+        setVotingOptionKey((cur) => (cur === `${pollId}:${optionId}` ? null : cur));
+      }, 4000);
+    },
+    [isEn, streamId]
+  );
 
   const panelBg = isLightMode
     ? 'bg-white border-slate-200 text-slate-900'
@@ -2530,6 +2612,20 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* Podcast Live Polls Card (visible to listeners during live & in replay) */}
+                {isPodcast && polls.length > 0 && (
+                  <ListenerLivePollCard
+                    isLightMode={isLightMode}
+                    isEn={isEn}
+                    isRtl={isRtl}
+                    polls={polls}
+                    isStreamLive={stream.status === 'live'}
+                    votingOptionKey={votingOptionKey}
+                    pollError={pollError}
+                    onVote={handleVotePoll}
+                  />
                 )}
 
                 {/* Live Emoji Reactions Bar below player */}
