@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.35.0';
+export const APP_VERSION = '1.36.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.36.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'افزودن میز موسیقی پس‌زمینه و افکت‌های استودیویی (Soundboard) به پخش زنده پادکست',
+    title_en: 'Add Studio Soundboard & Background Audio Mixer to Podcast Live Studio',
+    changes: [
+      'افزودن موتور میکس صوتی Web Audio برای ترکیب نرم موسیقی مقدمه، پس‌زمینه، میان‌برنامه و افکت‌های کوتاه با صدای میکروفون در پخش زنده و فایل ضبط‌شده',
+      'ارائه ۴ موسیقی استودیویی آماده (مقدمه، پس‌زمینه آرام، میان‌برنامه، پایان برنامه) و ۶ افکت صوتی کوتاه بدون نیاز به فایل یا لینک خارجی',
+      'افزودن کنترل حجم موسیقی، افکت و تقویت میکروفون، فید نرم ورود/خروج، تکرار موسیقی، کاهش هوشمند زیرصدا هنگام صحبت (Auto-Duck) و شنیدن محلی بدون اکوی میکروفون',
+      'امکان بارگذاری فایل‌های صوتی دلخواه (MP3، WAV، OGG، M4A، WebM) تا ۲۵ مگابایت برای استفاده در موسیقی یا پدهای افکت استودیو',
+    ],
+    changes_en: [
+      'Added Web Audio studio mixer engine blending intro, ambient bed, interlude music, and short SFX pads smoothly with microphone audio for both live streaming and recordings',
+      'Included 4 built-in synthesized music tracks (Intro, Ambient Bed, Interlude, Outro) and 6 instant studio SFX pads with zero external audio dependencies',
+      'Added Music, SFX, and Mic Gain sliders, selectable fade duration, Loop mode, voice-triggered Auto-Ducking, and echo-free local Monitor output (mic excluded)',
+      'Added custom audio upload support (MP3, WAV, OGG, M4A, WebM up to 25 MB) for in-session music tracks and custom SFX pads',
+    ],
+  },
   {
     version: '1.35.0',
     releaseDate: '2027-01-01',

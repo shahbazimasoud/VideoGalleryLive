@@ -55,6 +55,15 @@ import {
   AudioDownloadFormatMenu,
   PodcastAudioReplayPlayer,
 } from './PodcastAudioVisuals';
+import { PodcastSoundboardPanel } from './PodcastSoundboardPanel';
+import {
+  BUILT_IN_SOUNDBOARD_TRACKS,
+  PodcastAudioMixer,
+  SoundboardMixerOptions,
+  SoundboardMixerSnapshot,
+  SoundboardTrackKind,
+  SoundboardTrackMeta,
+} from '../../utils/podcastAudioMixer';
 
 interface GoLivePodcastStudioModalProps {
   open: boolean;
@@ -281,9 +290,37 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [publishedEpisodeId, setPublishedEpisodeId] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
 
+  // Studio Soundboard & Mixer
+  const [soundboardExpanded, setSoundboardExpanded] = useState(false);
+  const [soundboardTracks, setSoundboardTracks] = useState<SoundboardTrackMeta[]>(() => [
+    ...BUILT_IN_SOUNDBOARD_TRACKS,
+  ]);
+  const [soundboardOptions, setSoundboardOptions] = useState<SoundboardMixerOptions>({
+    musicVolume: 0.45,
+    sfxVolume: 0.7,
+    micGain: 1.0,
+    micMuted: false,
+    monitorEnabled: true,
+    autoDuck: true,
+    loopMusic: true,
+    fadeSeconds: 1.2,
+  });
+  const [soundboardSnapshot, setSoundboardSnapshot] = useState<SoundboardMixerSnapshot>({
+    activeMusicId: null,
+    musicPlaying: false,
+    musicPaused: false,
+    musicProgress: 0,
+    musicElapsed: 0,
+    musicDuration: 0,
+    activeSfxIds: [],
+    isDucking: false,
+  });
+  const [uploadingSoundKind, setUploadingSoundKind] = useState<SoundboardTrackKind | null>(null);
+  const [soundUploadError, setSoundUploadError] = useState<string | null>(null);
+
   // Refs
   const streamRef = useRef<MediaStream | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
+  const mixerRef = useRef<PodcastAudioMixer | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const rafRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -297,18 +334,34 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   activeStreamRef.current = activeStream;
   const coverDataUrlRef = useRef<string | null>(null);
   coverDataUrlRef.current = coverDataUrl;
+  const soundboardOptionsRef = useRef<SoundboardMixerOptions>(soundboardOptions);
+  soundboardOptionsRef.current = soundboardOptions;
+
+  const ensureMixer = useCallback((): PodcastAudioMixer => {
+    if (!mixerRef.current) {
+      const mixer = new PodcastAudioMixer((snap) => setSoundboardSnapshot(snap));
+      mixer.init();
+      mixer.updateOptions(soundboardOptionsRef.current);
+      mixerRef.current = mixer;
+    }
+    return mixerRef.current;
+  }, []);
 
   const stopAudioMeter = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
-    if (audioCtxRef.current) {
-      audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
     analyserRef.current = null;
   }, []);
+
+  const disposeMixer = useCallback(() => {
+    stopAudioMeter();
+    if (mixerRef.current) {
+      mixerRef.current.dispose();
+      mixerRef.current = null;
+    }
+  }, [stopAudioMeter]);
 
   const stopMediaStream = useCallback(() => {
     stopAudioMeter();
@@ -353,15 +406,10 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const attachAudioMeter = useCallback((ms: MediaStream) => {
     stopAudioMeter();
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 64;
-      analyser.smoothingTimeConstant = 0.72;
-      const src = ctx.createMediaStreamSource(ms);
-      src.connect(analyser);
-      audioCtxRef.current = ctx;
+      const mixer = ensureMixer();
+      mixer.setMicStream(ms);
+      const analyser = mixer.getMasterAnalyser();
+      if (!analyser) return;
       analyserRef.current = analyser;
       const bins = new Uint8Array(analyser.frequencyBinCount);
       let lastTick = 0;
@@ -383,7 +431,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       };
       rafRef.current = requestAnimationFrame(tick);
     } catch {}
-  }, [stopAudioMeter]);
+  }, [ensureMixer, stopAudioMeter]);
 
   const acquireMic = useCallback(async (micId?: string) => {
     const supportErr = getMediaSupportError(isEn);
@@ -439,6 +487,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       void stopRecorder();
       closeWs();
       stopMediaStream();
+      disposeMixer();
       if (localRecordingUrl) {
         URL.revokeObjectURL(localRecordingUrl);
         setLocalRecordingUrl(null);
@@ -457,6 +506,8 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     setLikesCount(0);
     setElapsedSeconds(0);
     setMicMuted(false);
+    setSoundboardOptions((prev) => ({ ...prev, micMuted: false }));
+    setSoundUploadError(null);
     setPublishingBusy(false);
     setPublishedEpisodeId(null);
     setPublishError(null);
@@ -486,6 +537,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       void stopRecorder();
       closeWs();
       stopMediaStream();
+      disposeMixer();
     };
   }, [open]);
 
@@ -506,6 +558,11 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const handleToggleMicMute = () => {
     const next = !micMuted;
     setMicMuted(next);
+    setSoundboardOptions((prev) => {
+      const updated = { ...prev, micMuted: next };
+      mixerRef.current?.updateOptions({ micMuted: next });
+      return updated;
+    });
     if (streamRef.current) {
       streamRef.current.getAudioTracks().forEach((t) => {
         t.enabled = !next;
@@ -513,10 +570,90 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     }
   };
 
+  const handleUpdateSoundboardOptions = useCallback((partial: Partial<SoundboardMixerOptions>) => {
+    setSoundboardOptions((prev) => {
+      const next = { ...prev, ...partial };
+      mixerRef.current?.updateOptions(partial);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSoundboardMusic = useCallback(async (id: string) => {
+    const mixer = ensureMixer();
+    await mixer.playOrToggleMusic(id);
+  }, [ensureMixer]);
+
+  const handleTriggerSoundboardSfx = useCallback(async (id: string) => {
+    const mixer = ensureMixer();
+    await mixer.triggerSfx(id);
+  }, [ensureMixer]);
+
+  const handleStopAllSoundboard = useCallback(() => {
+    mixerRef.current?.stopAll();
+  }, []);
+
+  const handleUploadCustomSound = useCallback(async (file: File, kind: SoundboardTrackKind) => {
+    setSoundUploadError(null);
+    const isAudio =
+      file.type.startsWith('audio/') ||
+      /\.(mp3|wav|ogg|m4a|webm)$/i.test(file.name);
+    if (!isAudio) {
+      setSoundUploadError(
+        isEn
+          ? 'Please select a valid audio file (MP3, WAV, OGG, M4A, or WebM).'
+          : 'لطفاً یک فایل صوتی معتبر (MP3، WAV، OGG، M4A یا WebM) انتخاب کنید.'
+      );
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setSoundUploadError(
+        isEn
+          ? 'Audio file must be 25 MB or smaller.'
+          : 'حجم فایل صوتی باید حداکثر ۲۵ مگابایت باشد.'
+      );
+      return;
+    }
+    setUploadingSoundKind(kind);
+    try {
+      const mixer = ensureMixer();
+      const id = `custom-${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const { durationSeconds } = await mixer.registerCustomFile(id, file);
+      const cleanName = file.name.replace(/\.[^.]+$/, '').slice(0, 48) || (isEn ? 'Custom Audio' : 'صوت دلخواه');
+      setSoundboardTracks((prev) => [
+        ...prev,
+        {
+          id,
+          kind,
+          labelFa: cleanName,
+          labelEn: cleanName,
+          categoryFa: 'دلخواه',
+          categoryEn: 'Custom',
+          durationSeconds,
+          builtIn: false,
+          icon: 'custom',
+        },
+      ]);
+    } catch {
+      setSoundUploadError(
+        isEn
+          ? 'Could not decode this audio file. Try MP3 or WAV.'
+          : 'رمزگشایی این فایل صوتی ممکن نشد. فرمت MP3 یا WAV را امتحان کنید.'
+      );
+    } finally {
+      setUploadingSoundKind(null);
+    }
+  }, [ensureMixer, isEn]);
+
+  const handleRemoveCustomSound = useCallback((id: string) => {
+    mixerRef.current?.removeCustomBuffer(id);
+    setSoundboardTracks((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
   const handleSelectMic = async (micId: string) => {
     setSelectedMicId(micId);
     const ms = await acquireMic(micId);
-    if (stage === 'live' && ms && wsRef.current?.readyState === WebSocket.OPEN) {
+    // Because MediaRecorder consumes mixer.getMixedStream(), switching mic keeps music & live stream uninterrupted!
+    if (stage === 'live' && ms && !mixerRef.current?.getMixedStream() && wsRef.current?.readyState === WebSocket.OPEN) {
       await stopRecorder();
       startAudioRecorder(ms, wsRef.current);
     }
@@ -676,7 +813,13 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
             } catch {}
           }
           if (streamRef.current) {
-            startAudioRecorder(streamRef.current, ws);
+            const mixer = ensureMixer();
+            void mixer.resume().then(() => {
+              const outStream = mixer.getMixedStream() || streamRef.current;
+              if (outStream && ws.readyState === WebSocket.OPEN) {
+                startAudioRecorder(outStream, ws);
+              }
+            });
           }
         } else if (msg.type === 'live:stats') {
           setViewerCount(Number(msg.viewerCount) || 0);
@@ -733,6 +876,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       const ended = await endLiveStreamApi(current.id);
       setActiveStream(ended.stream);
       onStreamEnded?.(ended.stream);
+      mixerRef.current?.stopAll();
       closeWs();
       stopMediaStream();
       setStage('ended');
@@ -907,17 +1051,21 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                       )}
                     </div>
 
-                    {/* Live mic waveform bars */}
+                    {/* Live mixed waveform bars (mic + music + SFX) */}
                     <div className="flex items-end justify-center gap-1 h-12 w-full max-w-[260px]" dir="ltr">
-                      {audioLevels.map((lvl, idx) => (
-                        <span
-                          key={idx}
-                          className={`w-1.5 rounded-full transition-all duration-75 ${
-                            micMuted ? 'bg-rose-400/40' : 'bg-gradient-to-t from-violet-500 to-fuchsia-300'
-                          }`}
-                          style={{ height: `${Math.round((micMuted ? 0.08 : lvl) * 100)}%` }}
-                        />
-                      ))}
+                      {audioLevels.map((lvl, idx) => {
+                        const soundActive = soundboardSnapshot.musicPlaying || soundboardSnapshot.activeSfxIds.length > 0;
+                        const visualMuted = micMuted && !soundActive;
+                        return (
+                          <span
+                            key={idx}
+                            className={`w-1.5 rounded-full transition-all duration-75 ${
+                              visualMuted ? 'bg-rose-400/40' : 'bg-gradient-to-t from-violet-500 to-fuchsia-300'
+                            }`}
+                            style={{ height: `${Math.round((visualMuted ? 0.08 : lvl) * 100)}%` }}
+                          />
+                        );
+                      })}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1160,6 +1308,28 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                   </button>
                 </div>
               </div>
+              {/* Full-width Studio Soundboard for pre-live rehearsal & custom track loading */}
+              <div className="lg:col-span-12">
+                <PodcastSoundboardPanel
+                  isLightMode={isLightMode}
+                  isEn={isEn}
+                  isRtl={isRtl}
+                  isLive={false}
+                  expanded={soundboardExpanded}
+                  onToggleExpand={() => setSoundboardExpanded((v) => !v)}
+                  tracks={soundboardTracks}
+                  snapshot={soundboardSnapshot}
+                  options={soundboardOptions}
+                  uploadingKind={uploadingSoundKind}
+                  uploadError={soundUploadError}
+                  onUpdateOptions={handleUpdateSoundboardOptions}
+                  onToggleMusic={(id) => void handleToggleSoundboardMusic(id)}
+                  onTriggerSfx={(id) => void handleTriggerSoundboardSfx(id)}
+                  onStopAll={handleStopAllSoundboard}
+                  onUploadCustom={(f, k) => void handleUploadCustomSound(f, k)}
+                  onRemoveCustom={handleRemoveCustomSound}
+                />
+              </div>
             </div>
           ) : stage === 'live' && activeStream ? (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
@@ -1219,15 +1389,19 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                     </div>
 
                     <div className="flex items-end justify-center gap-1 h-12 w-full max-w-[300px]" dir="ltr">
-                      {audioLevels.map((lvl, idx) => (
-                        <span
-                          key={idx}
-                          className={`w-1.5 rounded-full transition-all duration-75 ${
-                            micMuted ? 'bg-rose-400/40' : 'bg-gradient-to-t from-violet-500 via-fuchsia-400 to-white'
-                          }`}
-                          style={{ height: `${Math.round((micMuted ? 0.08 : lvl) * 100)}%` }}
-                        />
-                      ))}
+                      {audioLevels.map((lvl, idx) => {
+                        const soundActive = soundboardSnapshot.musicPlaying || soundboardSnapshot.activeSfxIds.length > 0;
+                        const visualMuted = micMuted && !soundActive;
+                        return (
+                          <span
+                            key={idx}
+                            className={`w-1.5 rounded-full transition-all duration-75 ${
+                              visualMuted ? 'bg-rose-400/40' : 'bg-gradient-to-t from-violet-500 via-fuchsia-400 to-white'
+                            }`}
+                            style={{ height: `${Math.round((visualMuted ? 0.08 : lvl) * 100)}%` }}
+                          />
+                        );
+                      })}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
@@ -1311,6 +1485,26 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                     <span>{allowReactions ? (isEn ? 'Emoji On' : 'واکنش فعال') : isEn ? 'Emoji Off' : 'واکنش بسته'}</span>
                   </button>
                 </div>
+                {/* Live Studio Soundboard (mixed directly into broadcast & recording) */}
+                <PodcastSoundboardPanel
+                  isLightMode={isLightMode}
+                  isEn={isEn}
+                  isRtl={isRtl}
+                  isLive={true}
+                  expanded={soundboardExpanded}
+                  onToggleExpand={() => setSoundboardExpanded((v) => !v)}
+                  tracks={soundboardTracks}
+                  snapshot={soundboardSnapshot}
+                  options={soundboardOptions}
+                  uploadingKind={uploadingSoundKind}
+                  uploadError={soundUploadError}
+                  onUpdateOptions={handleUpdateSoundboardOptions}
+                  onToggleMusic={(id) => void handleToggleSoundboardMusic(id)}
+                  onTriggerSfx={(id) => void handleTriggerSoundboardSfx(id)}
+                  onStopAll={handleStopAllSoundboard}
+                  onUploadCustom={(f, k) => void handleUploadCustomSound(f, k)}
+                  onRemoveCustom={handleRemoveCustomSound}
+                />
               </div>
 
               {/* Live Chat Panel */}
