@@ -331,6 +331,20 @@ export const CircularPodcastVisualizer: React.FC<CircularPodcastVisualizerProps>
   );
 };
 
+export interface LiveAudioReplayHandle {
+  togglePlay: () => void;
+  toggleMute: () => void;
+  skipBy: (deltaSeconds: number) => void;
+  seekTo: (seconds: number) => void;
+}
+
+export interface LiveAudioReplaySnapshot {
+  isPlaying: boolean;
+  isMuted: boolean;
+  currentTime: number;
+  duration: number;
+}
+
 interface PodcastAudioReplayPlayerProps {
   streamId: string;
   src: string;
@@ -339,6 +353,8 @@ interface PodcastAudioReplayPlayerProps {
   coverUrl?: string | null;
   fallbackDurationSeconds?: number;
   isEn: boolean;
+  controlRef?: React.MutableRefObject<LiveAudioReplayHandle | null>;
+  onPlaybackSnapshot?: (snap: LiveAudioReplaySnapshot) => void;
 }
 
 const SPEED_OPTIONS = [1, 1.25, 1.5, 2];
@@ -350,6 +366,8 @@ export const PodcastAudioReplayPlayer: React.FC<PodcastAudioReplayPlayerProps> =
   coverUrl,
   fallbackDurationSeconds = 0,
   isEn,
+  controlRef,
+  onPlaybackSnapshot,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -427,6 +445,37 @@ export const PodcastAudioReplayPlayer: React.FC<PodcastAudioReplayPlayerProps> =
       audioRef.current.muted = nextVal === 0;
     }
   };
+
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      togglePlay,
+      toggleMute,
+      skipBy,
+      seekTo: (seconds: number) => {
+        const el = audioRef.current;
+        if (!el) return;
+        const total = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : effectiveDuration;
+        const nextTime = Math.max(0, total > 0 ? Math.min(total, seconds) : seconds);
+        try {
+          el.currentTime = nextTime;
+        } catch {}
+        setCurrentTime(nextTime);
+      },
+    };
+    return () => {
+      if (controlRef) controlRef.current = null;
+    };
+  });
+
+  useEffect(() => {
+    onPlaybackSnapshot?.({
+      isPlaying,
+      isMuted: muted,
+      currentTime,
+      duration: effectiveDuration,
+    });
+  }, [currentTime, effectiveDuration, isPlaying, muted, onPlaybackSnapshot]);
 
   return (
     <div className="podcast-stage-ui relative w-full h-full min-h-[300px] sm:min-h-[360px] flex flex-col items-center justify-between p-5 sm:p-6 text-white overflow-hidden bg-gradient-to-br from-[#1b1236] via-[#121022] to-[#090b14]">

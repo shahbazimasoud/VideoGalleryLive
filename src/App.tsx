@@ -28,6 +28,10 @@ import { HttpErrorPage, HttpErrorCode } from './components/common/HttpErrorPage'
 import { NetworkSocketLoader } from './components/common/NetworkSocketLoader';
 import { PodcastPlayerProvider } from './components/podcasts/PodcastPlayerContext';
 import { PodcastPlayerDock } from './components/podcasts/PodcastPlayerDock';
+import {
+  LiveAudioBackgroundProvider,
+  LiveAudioFloatingHost,
+} from './components/podcasts/LiveAudioBackgroundContext';
 import { PodcastManagementView } from './components/podcasts/PodcastManagementView';
 import { PodcastAnalyticsView } from './components/podcasts/PodcastAnalyticsView';
 import { PodcastSettingsView } from './components/settings/PodcastSettingsView';
@@ -540,6 +544,13 @@ function MainShell() {
             onOpenLogin={() => navigateRoute('login')}
           />
           <PodcastPlayerDock isEn={isEn} isRtl={isRtl} isLightMode={isLightMode} bottomOffsetClass="bottom-4" />
+          <LiveAudioFloatingHost
+            isAuthenticated={false}
+            isRtl={isRtl}
+            isEn={isEn}
+            isLightMode={isLightMode}
+            bottomOffsetClass="bottom-4"
+          />
         </>
       );
     }
@@ -568,6 +579,13 @@ function MainShell() {
           onOpenAdminPanel={() => navigateRoute('panel')}
         />
         <PodcastPlayerDock isEn={isEn} isRtl={isRtl} isLightMode={isLightMode} bottomOffsetClass="bottom-4" />
+        <LiveAudioFloatingHost
+          isAuthenticated={true}
+          isRtl={isRtl}
+          isEn={isEn}
+          isLightMode={isLightMode}
+          bottomOffsetClass="bottom-4"
+        />
       </>
     );
   }
@@ -900,6 +918,14 @@ function MainShell() {
       />
       {/* Persistent Floating Podcast Player Dock */}
       <PodcastPlayerDock isEn={isEn} isRtl={isRtl} isLightMode={isLightMode} bottomOffsetClass="bottom-10" />
+      {/* Persistent Floating Live Podcast Mini-Player */}
+      <LiveAudioFloatingHost
+        isAuthenticated={true}
+        isRtl={isRtl}
+        isEn={isEn}
+        isLightMode={isLightMode}
+        bottomOffsetClass="bottom-10"
+      />
     </div>
   );
 }
@@ -911,8 +937,10 @@ export default function App() {
         <UpdateProvider>
           <ModalDockProvider>
             <PodcastPlayerProvider>
-              <CategoryNotificationWatcher />
-              <MainShell />
+              <LiveAudioBackgroundProvider>
+                <CategoryNotificationWatcher />
+                <MainShell />
+              </LiveAudioBackgroundProvider>
             </PodcastPlayerProvider>
           </ModalDockProvider>
         </UpdateProvider>

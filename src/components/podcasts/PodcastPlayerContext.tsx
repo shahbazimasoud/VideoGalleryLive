@@ -234,6 +234,9 @@ export const PodcastPlayerProvider: React.FC<{ children: React.ReactNode }> = ({
       nextQueueLabel?: string
     ) => {
       if (!episode.streamUrl) return;
+      try {
+        window.dispatchEvent(new Event('vg-stop-live-audio'));
+      } catch {}
       flushListen(false);
       const label = (nextQueueLabel ?? episode.categoryName ?? '').trim();
       if (Array.isArray(nextQueue) && nextQueue.length > 0) {

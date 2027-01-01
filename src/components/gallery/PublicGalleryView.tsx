@@ -64,6 +64,7 @@ import { PublicPodcastSection } from '../podcasts/PublicPodcastSection';
 import { PodcastCoverArt, PodcastChannelCoverStack } from '../podcasts/PodcastCoverArt';
 import { buildOrderedPodcastCategoryList, getPodcastCategoryBreadcrumb } from '../podcasts/podcastCategoryTree';
 import { usePodcastPlayer } from '../podcasts/PodcastPlayerContext';
+import { useLiveAudioBackground } from '../podcasts/LiveAudioBackgroundContext';
 import { VideoPlayerModal } from './VideoPlayerModal';
 import { LiveBroadcastsSection } from './LiveBroadcastsSection';
 import { LiveStreamViewerModal } from './LiveStreamViewerModal';
@@ -301,10 +302,18 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
   const [featuredPodcast, setFeaturedPodcast] = useState<PodcastEpisodeDto | null>(null);
   const [selectedPodcastCatId, setSelectedPodcastCatId] = useState<string | null>(initialUrlState.selectedPodcastCatId);
   const { currentEpisode, isPlaying, playEpisode, togglePlay, syncLikedIds } = usePodcastPlayer();
+  const { openLivePodcast } = useLiveAudioBackground();
 
   // Live Streaming state (real-time via /ws/live lobby subscription)
   const [liveStreams, setLiveStreams] = useState<LiveStreamDto[]>([]);
   const [activeLiveStream, setActiveLiveStream] = useState<LiveStreamDto | null>(null);
+  const handleSelectLiveStream = useCallback((s: LiveStreamDto) => {
+    if (s.streamKind === 'podcast') {
+      openLivePodcast(s);
+    } else {
+      setActiveLiveStream(s);
+    }
+  }, [openLivePodcast]);
   const [goLiveOpen, setGoLiveOpen] = useState(false);
   const [goLivePodcastOpen, setGoLivePodcastOpen] = useState(false);
   const [canGoLive, setCanGoLive] = useState(false);
@@ -1748,7 +1757,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                 isLightMode={isLightMode}
                 canGoLive={isAuthenticated && canGoLive}
                 canGoLivePodcast={isAuthenticated && canGoLivePodcast}
-                onSelectStream={(s) => setActiveLiveStream(s)}
+                onSelectStream={handleSelectLiveStream}
                 onOpenGoLive={() => setGoLiveOpen(true)}
                 onOpenGoLivePodcast={() => setGoLivePodcastOpen(true)}
               />
@@ -1766,7 +1775,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                     isEn={isEn}
                     isLightMode={isLightMode}
                     channelTitle={podcastCategories.find((c) => c.id === selectedPodcastCatId)?.name}
-                    onSelectStream={(s) => setActiveLiveStream(s)}
+                    onSelectStream={handleSelectLiveStream}
                     onViewAllLive={() => selectFeed('live')}
                   />
                 )}
@@ -1804,7 +1813,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                 isEn={isEn}
                 isLightMode={isLightMode}
                 channelTitle={activeCategory?.name}
-                onSelectStream={(s) => setActiveLiveStream(s)}
+                onSelectStream={handleSelectLiveStream}
                 onViewAllLive={() => selectFeed('live')}
               />
             )}

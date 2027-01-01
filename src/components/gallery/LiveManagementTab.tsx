@@ -49,6 +49,7 @@ import { formatFileSize, formatPersianDate } from '../../services/galleryApi';
 import { ActionMenuPortal, ActionMenuItem } from '../common/ActionMenuPortal';
 import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmModal';
 import { LiveStreamViewerModal } from './LiveStreamViewerModal';
+import { useLiveAudioBackground } from '../podcasts/LiveAudioBackgroundContext';
 import { ReactionPicker } from './LiveReactions';
 import { AppToastMessage } from '../common/AppToast';
 
@@ -76,6 +77,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   onStatsChange,
 }) => {
   const isPodcast = kind === 'podcast';
+  const { openLivePodcast } = useLiveAudioBackground();
   const [streams, setStreams] = useState<LiveStreamDto[]>([]);
   const [stats, setStats] = useState<LiveManageStats>({
     total: 0,
@@ -93,6 +95,13 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const [visFilter, setVisFilter] = useState<'all' | 'public' | 'internal'>('all');
 
   const [viewingStream, setViewingStream] = useState<LiveStreamDto | null>(null);
+  const handleInspectStream = (stream: LiveStreamDto) => {
+    if (stream.streamKind === 'podcast' || isPodcast) {
+      openLivePodcast(stream);
+    } else {
+      setViewingStream(stream);
+    }
+  };
   const [editingStream, setEditingStream] = useState<LiveStreamDto | null>(null);
   const [editForm, setEditForm] = useState({
     title: '',
@@ -526,7 +535,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
           : isEn ? 'Watch Live' : 'تماشای پخش زنده'
         : isEn ? 'View Details' : 'مشاهده جزئیات',
       icon: Play,
-      onClick: () => setViewingStream(stream),
+      onClick: () => handleInspectStream(stream),
     },
     {
       id: 'comments',
@@ -978,7 +987,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                         <div className="flex items-center gap-3 min-w-[200px]">
                           <button
                             type="button"
-                            onClick={() => setViewingStream(stream)}
+                            onClick={() => handleInspectStream(stream)}
                             className="relative w-20 h-12 rounded-lg overflow-hidden bg-zinc-950 shrink-0 cursor-pointer group"
                           >
                             {stream.previewImageDataUrl ? (
@@ -1007,7 +1016,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                           <div className="min-w-0 space-y-0.5">
                             <button
                               type="button"
-                              onClick={() => setViewingStream(stream)}
+                              onClick={() => handleInspectStream(stream)}
                               className="font-bold text-xs sm:text-sm line-clamp-1 text-start hover:text-rose-500 transition cursor-pointer"
                             >
                               {stream.title}

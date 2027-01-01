@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.36.0';
+export const APP_VERSION = '1.37.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.37.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'پخش در پس‌زمینه و مینی‌پلیر شناور برای پادکست زنده و بازپخش صوتی (Media Session API)',
+    title_en: 'Background Playback, Floating Mini-Player & Media Session API for Live Podcasts',
+    changes: [
+      'افزودن LiveAudioBackgroundContext و مینی‌پلیر شناور سراسری تا پخش زنده و بازپخش صوتی پادکست هنگام مرور سایر ویدیوها، دسته‌بندی‌ها و تب‌های پنل بدون قطع شدن ادامه یابد',
+      'افزودن دکمه «پخش در پس‌زمینه» در هدر پخش‌کننده پادکست زنده برای کوچک‌سازی بدون قطع اتصال صوتی یا وب‌سوکت',
+      'پشتیبانی کامل از Media Session API جهت نمایش عنوان، مجری، کاور و کنترل‌های پخش/توقف و جابه‌جایی ۱۵ و ۳۰ ثانیه‌ای روی صفحه قفل گوشی و کلیدهای مدیا',
+      'مدیریت هوشمند عدم تداخل صوتی بین اپیزودهای پادکست و پخش زنده صوتی و چیدمان هماهنگ مینی‌پلیر بالای نوار داک پایین صفحه',
+    ],
+    changes_en: [
+      'Added global LiveAudioBackgroundContext and floating mini-player so live and recorded podcast audio continues uninterrupted while browsing videos, categories, or panel tabs',
+      'Added a Background minimize button inside the podcast LiveStreamViewerModal header that keeps the active audio stream and WebSocket connected with zero dropout',
+      'Integrated Media Session API metadata, playback state, lock-screen controls, and -15s/+30s seek handlers for recorded live podcast replays',
+      'Added automatic mutual exclusion between regular podcast episodes and live audio streams plus clean vertical stacking above the existing PodcastPlayerDock',
+    ],
+  },
   {
     version: '1.36.0',
     releaseDate: '2027-01-01',

@@ -43,8 +43,29 @@ import { FloatingReactionItem, FloatingReactionsOverlay } from './LiveReactions'
 import {
   AudioDownloadFormatMenu,
   CircularPodcastVisualizer,
+  LiveAudioReplayHandle,
+  LiveAudioReplaySnapshot,
   PodcastAudioReplayPlayer,
 } from '../podcasts/PodcastAudioVisuals';
+
+export interface LiveAudioPlaybackSnapshot {
+  title: string;
+  artist: string;
+  album: string;
+  coverUrl: string | null;
+  isLive: boolean;
+  isPlaying: boolean;
+  isMuted: boolean;
+  currentTime: number;
+  duration: number;
+  viewerCount: number;
+}
+
+export interface LiveAudioControlHandle {
+  togglePlay: () => void;
+  toggleMute: () => void;
+  skipBy: (deltaSeconds: number) => void;
+}
 
 interface LiveStreamViewerModalProps {
   streamId: string;
@@ -54,7 +75,11 @@ interface LiveStreamViewerModalProps {
   isEn: boolean;
   isLightMode: boolean;
   fullPage?: boolean;
+  minimized?: boolean;
+  onMinimize?: () => void;
   onClose: () => void;
+  onAudioSnapshotChange?: (snap: LiveAudioPlaybackSnapshot) => void;
+  controlRef?: React.MutableRefObject<LiveAudioControlHandle | null>;
 }
 
 type PlaybackTransport = 'connecting' | 'webrtc' | 'mse' | 'frames';
@@ -104,9 +129,20 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   isEn,
   isLightMode,
   fullPage = false,
+  minimized = false,
+  onMinimize,
   onClose,
+  onAudioSnapshotChange,
+  controlRef,
 }) => {
   const [stream, setStream] = useState<LiveStreamDto | null>(initialStream);
+  const [replaySnap, setReplaySnap] = useState<LiveAudioReplaySnapshot>({
+    isPlaying: false,
+    isMuted: false,
+    currentTime: 0,
+    duration: initialStream?.durationSeconds || 0,
+  });
+  const replayControlRef = useRef<LiveAudioReplayHandle | null>(null);
   const [loading, setLoading] = useState(!initialStream);
   const [error, setError] = useState<string | null>(null);
   const [chatMessages, setChatMessages] = useState<LiveChatMessageDto[]>([]);
@@ -1118,6 +1154,62 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     if (!next) setAutoplayBlocked(false);
   };
 
+  // Expose live/replay playback controls to background mini-player & OS Media Session
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      togglePlay: () => {
+        if (stream?.status === 'ended' && replayControlRef.current) {
+          replayControlRef.current.togglePlay();
+        } else {
+          handleToggleMute();
+        }
+      },
+      toggleMute: () => {
+        if (stream?.status === 'ended' && replayControlRef.current) {
+          replayControlRef.current.toggleMute();
+        } else {
+          handleToggleMute();
+        }
+      },
+      skipBy: (deltaSeconds: number) => {
+        if (stream?.status === 'ended' && replayControlRef.current) {
+          replayControlRef.current.skipBy(deltaSeconds);
+        }
+      },
+    };
+    return () => {
+      if (controlRef) controlRef.current = null;
+    };
+  });
+
+  // Report live or replay audio state upward for the floating mini-player & lock-screen metadata
+  useEffect(() => {
+    if (!onAudioSnapshotChange || !stream) return;
+    const isLiveStatus = stream.status === 'live';
+    onAudioSnapshotChange({
+      title: stream.title,
+      artist: stream.hostFullName || stream.categoryName || 'Podcast',
+      album: stream.categoryName || '',
+      coverUrl: stream.previewImageDataUrl || null,
+      isLive: isLiveStatus,
+      isPlaying: isLiveStatus ? broadcasterOnline && !autoplayBlocked : replaySnap.isPlaying,
+      isMuted: isLiveStatus ? muted : replaySnap.isMuted,
+      currentTime: isLiveStatus ? elapsedSeconds : replaySnap.currentTime,
+      duration: isLiveStatus ? 0 : replaySnap.duration || stream.durationSeconds || 0,
+      viewerCount,
+    });
+  }, [
+    autoplayBlocked,
+    broadcasterOnline,
+    elapsedSeconds,
+    muted,
+    onAudioSnapshotChange,
+    replaySnap,
+    stream,
+    viewerCount,
+  ]);
+
   useEffect(() => {
     const getFsElement = () => {
       const doc = document as Document & { webkitFullscreenElement?: Element | null };
@@ -1264,7 +1356,9 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     : 'bg-slate-950/70 border-white/15 text-white focus:border-rose-500';
   const mutedText = isLightMode ? 'text-slate-500' : 'text-zinc-400';
 
-  const wrapperCls = fullPage
+  const wrapperCls = minimized
+    ? 'fixed -left-[9999px] top-0 w-px h-px overflow-hidden opacity-0 pointer-events-none'
+    : fullPage
     ? `min-h-screen w-full flex flex-col ${isLightMode ? 'bg-slate-50 text-slate-900' : 'bg-[#060911] text-slate-100'}`
     : 'fixed inset-0 z-[10550] flex items-center justify-center p-2 sm:p-4 overflow-y-auto';
 
@@ -1284,11 +1378,11 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     (transport === 'webrtc' || transport === 'mse' || (transport === 'frames' && hasLiveFrame));
 
   const modalContent = (
-    <div dir={isRtl ? 'rtl' : 'ltr'} className={wrapperCls}>
-      {!fullPage && !pseudoFullscreen && (
+    <div dir={isRtl ? 'rtl' : 'ltr'} className={wrapperCls} aria-hidden={minimized || undefined}>
+      {!minimized && !fullPage && !pseudoFullscreen && (
         <div
           className="fixed inset-0 bg-black/80 backdrop-blur-sm z-0"
-          onClick={onClose}
+          onClick={isPodcast && onMinimize ? onMinimize : onClose}
           aria-hidden="true"
         />
       )}
@@ -1346,16 +1440,39 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
-              isLightMode ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-zinc-300'
-            }`}
-            aria-label={isEn ? 'Close' : 'بستن'}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isPodcast && onMinimize && !fullPage && (
+              <button
+                type="button"
+                onClick={onMinimize}
+                className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                  isLightMode
+                    ? 'bg-violet-100 hover:bg-violet-200 text-violet-700'
+                    : 'bg-violet-500/20 hover:bg-violet-500/30 text-violet-200'
+                }`}
+                title={
+                  isEn
+                    ? 'Keep playing in background mini-player'
+                    : 'ادامه پخش در پس‌زمینه (مینی‌پلیر شناور)'
+                }
+              >
+                <Minimize className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {isEn ? 'Background' : 'پخش در پس‌زمینه'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
+                isLightMode ? 'hover:bg-slate-200 text-slate-600' : 'hover:bg-white/10 text-zinc-300'
+              }`}
+              aria-label={isEn ? 'Close' : 'بستن'}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Content */}
@@ -1452,6 +1569,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                         coverUrl={stream.previewImageDataUrl}
                         fallbackDurationSeconds={stream.durationSeconds}
                         isEn={isEn}
+                        controlRef={replayControlRef}
+                        onPlaybackSnapshot={setReplaySnap}
                       />
                     </div>
                   ) : isEndedWithReplay ? (
