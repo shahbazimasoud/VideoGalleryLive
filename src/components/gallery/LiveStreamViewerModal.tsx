@@ -27,6 +27,9 @@ import {
   Hand,
   UserMinus,
   ShieldCheck,
+  Bell,
+  BellRing,
+  CalendarClock,
 } from 'lucide-react';
 import {
   buildLiveReplayUrl,
@@ -44,6 +47,12 @@ import {
   WS_BIN_MSE_INIT,
 } from '../../services/liveApi';
 import { getAuthToken } from '../../services/httpAuth';
+import {
+  formatLiveCountdown,
+  formatScheduledDateTime,
+  getStoredLiveReminderIds,
+  toggleLiveReminderWithWebPush,
+} from '../../utils/liveReminders';
 import { FloatingReactionItem, FloatingReactionsOverlay } from './LiveReactions';
 import {
   AudioDownloadFormatMenu,
@@ -184,6 +193,15 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const [guestSelfMuted, setGuestSelfMuted] = useState(false);
   const [hostMutedNotice, setHostMutedNotice] = useState(false);
   const [invitedByHostName, setInvitedByHostName] = useState<string | null>(null);
+
+  // Scheduled live waiting room state
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [reminded, setReminded] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? getStoredLiveReminderIds().includes(streamId) : false
+  );
+  const [reminderBusy, setReminderBusy] = useState(false);
+  const [reminderMsg, setReminderMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [remindersCountOverride, setRemindersCountOverride] = useState<number | null>(null);
 
   const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const mseVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -1170,6 +1188,17 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           }, 2700);
           return;
         }
+        if (msg.type === 'live:started' && msg.stream) {
+          streamEndedRef.current = false;
+          setStream(msg.stream);
+          setBroadcasterOnline(Boolean(msg.stream.broadcasterOnline));
+          if (msg.stream.previewImageDataUrl && transportRef.current === 'connecting') {
+            void drawFrameToCanvas(msg.stream.previewImageDataUrl);
+          }
+          relaySubscribedRef.current = false;
+          subscribeRelay();
+          return;
+        }
         if (msg.type === 'live:updated' && msg.stream) {
           if (msg.stream.visibility === 'internal' && !isAuthenticated) {
             closePc();
@@ -1181,7 +1210,12 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
             );
             return;
           }
+          const wasScheduled = streamEndedRef.current === false;
           setStream(msg.stream);
+          if (msg.stream.status === 'live' && wasScheduled && transportRef.current === 'connecting') {
+            relaySubscribedRef.current = false;
+            subscribeRelay();
+          }
           if (msg.stream.previewImageDataUrl && transportRef.current === 'connecting') {
             void drawFrameToCanvas(msg.stream.previewImageDataUrl);
           }
@@ -1401,6 +1435,42 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
       if (!next && transport === 'mse') mseVideoRef.current.play().catch(() => {});
     }
     if (!next) setAutoplayBlocked(false);
+  };
+
+  useEffect(() => {
+    setReminded(getStoredLiveReminderIds().includes(streamId));
+    setRemindersCountOverride(null);
+    setReminderMsg(null);
+  }, [streamId]);
+
+  useEffect(() => {
+    if (stream?.status !== 'scheduled') return;
+    setNowMs(Date.now());
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [stream?.status]);
+
+  const handleToggleViewerReminder = async () => {
+    if (!stream || reminderBusy) return;
+    setReminderBusy(true);
+    setReminderMsg(null);
+    try {
+      const res = await toggleLiveReminderWithWebPush(stream.id, reminded, isEn);
+      setReminded(res.reminded);
+      if (typeof res.remindersCount === 'number') {
+        setRemindersCountOverride(res.remindersCount);
+      }
+      setReminderMsg({ type: 'ok', text: res.message });
+    } catch (err: any) {
+      setReminderMsg({
+        type: 'err',
+        text:
+          err?.message ||
+          (isEn ? 'Could not update reminder.' : 'خطا در ثبت یادآور پخش زنده.'),
+      });
+    } finally {
+      setReminderBusy(false);
+    }
   };
 
   // Expose live/replay playback controls to background mini-player & OS Media Session
@@ -1706,10 +1776,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   ? isPodcast
                     ? 'bg-violet-600'
                     : 'bg-rose-600'
+                  : stream?.status === 'scheduled'
+                  ? isPodcast
+                    ? 'bg-violet-600'
+                    : 'bg-amber-500 text-slate-950'
                   : 'bg-zinc-600'
               }`}
             >
-              {isPodcast ? (
+              {stream?.status === 'scheduled' ? (
+                <CalendarClock className="w-3.5 h-3.5" />
+              ) : isPodcast ? (
                 <Headphones className={`w-3.5 h-3.5 ${stream?.status === 'live' ? 'animate-pulse' : ''}`} />
               ) : (
                 <Radio className={`w-3.5 h-3.5 ${stream?.status === 'live' ? 'animate-pulse' : ''}`} />
@@ -1723,6 +1799,10 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     : isEn
                     ? 'LIVE'
                     : 'زنده'
+                  : stream?.status === 'scheduled'
+                  ? isEn
+                    ? 'COMING SOON'
+                    : 'به‌زودی'
                   : isEn
                   ? 'ENDED'
                   : 'پایان‌یافته'}
@@ -1965,7 +2045,78 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                   {!isShowingLiveFeed && !isEndedWithReplay && (
                     <div className={`absolute inset-0 z-[4] flex flex-col items-center justify-center text-white ${hasLiveFrame ? 'bg-black/55' : 'bg-zinc-950'}`}>
                       <div className="relative z-10 flex flex-col items-center gap-3 p-5 text-center">
-                        {stream.status === 'ended' ? (
+                        {stream.status === 'scheduled' ? (() => {
+                          const countdown = formatLiveCountdown(stream.scheduledFor, nowMs, isEn);
+                          const effectiveCount =
+                            remindersCountOverride !== null
+                              ? remindersCountOverride
+                              : stream.remindersCount || 0;
+                          return (
+                            <>
+                              <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shadow-lg ${isPodcast ? 'bg-violet-600/85' : 'bg-amber-500/90 text-slate-950'}`}>
+                                <CalendarClock className="w-6 h-6" />
+                              </div>
+                              <div className="space-y-1">
+                                <div className="text-sm sm:text-base font-extrabold">
+                                  {isEn ? 'Starting Soon' : 'این پخش زنده به‌زودی آغاز می‌شود'}
+                                </div>
+                                <div className="text-xs text-zinc-200/90">
+                                  {formatScheduledDateTime(stream.scheduledFor, isEn)}
+                                </div>
+                              </div>
+                              <div
+                                dir="ltr"
+                                className="font-mono text-2xl sm:text-4xl font-black tracking-tight tabular-nums text-white drop-shadow"
+                              >
+                                {countdown.label}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={reminderBusy}
+                                onClick={() => void handleToggleViewerReminder()}
+                                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs sm:text-sm font-bold shadow-lg transition cursor-pointer disabled:opacity-60 ${
+                                  reminded
+                                    ? isPodcast
+                                      ? 'bg-violet-600 hover:bg-violet-500 text-white'
+                                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                                    : 'bg-white text-slate-900 hover:bg-slate-100'
+                                }`}
+                              >
+                                {reminderBusy ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : reminded ? (
+                                  <BellRing className="w-4 h-4" />
+                                ) : (
+                                  <Bell className="w-4 h-4" />
+                                )}
+                                <span>
+                                  {reminded
+                                    ? isEn ? 'Reminder Active' : 'یادآور فعال است'
+                                    : isEn ? 'Remind me before start' : 'یادآوری کن قبل از شروع'}
+                                </span>
+                              </button>
+                              <div className="text-[11px] text-zinc-300/90 tabular-nums inline-flex items-center gap-1.5">
+                                <Bell className="w-3.5 h-3.5" />
+                                <span>
+                                  {isEn
+                                    ? `${effectiveCount} waiting`
+                                    : `${effectiveCount.toLocaleString('fa-IR')} نفر یادآور فعال کرده‌اند`}
+                                </span>
+                              </div>
+                              {reminderMsg && (
+                                <div
+                                  className={`max-w-sm px-3 py-1.5 rounded-xl text-[11px] font-medium border ${
+                                    reminderMsg.type === 'ok'
+                                      ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-100'
+                                      : 'bg-rose-500/25 border-rose-400/40 text-rose-100'
+                                  }`}
+                                >
+                                  {reminderMsg.text}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })() : stream.status === 'ended' ? (
                           <>
                             {stream.streamKind === 'podcast' ? (
                               <Headphones className="w-10 h-10 text-violet-300" />

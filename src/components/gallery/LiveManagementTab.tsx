@@ -26,6 +26,8 @@ import {
   Headphones,
   UploadCloud,
   CheckCircle2,
+  CalendarClock,
+  Bell,
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
@@ -51,6 +53,8 @@ import { DeleteConfirmModal, DeleteConfirmChip } from '../common/DeleteConfirmMo
 import { LiveStreamViewerModal } from './LiveStreamViewerModal';
 import { useLiveAudioBackground } from '../podcasts/LiveAudioBackgroundContext';
 import { ReactionPicker } from './LiveReactions';
+import { ScheduleLiveModal } from './ScheduleLiveModal';
+import { formatScheduledDateTime } from '../../utils/liveReminders';
 import { AppToastMessage } from '../common/AppToast';
 
 interface LiveManagementTabProps {
@@ -60,7 +64,7 @@ interface LiveManagementTabProps {
   isEn: boolean;
   canGoLive: boolean;
   refreshSignal?: number;
-  onOpenGoLive: () => void;
+  onOpenGoLive: (scheduledStream?: LiveStreamDto) => void;
   onNotify: (type: AppToastMessage['type'], message: string) => void;
   onStatsChange?: (stats: LiveManageStats) => void;
 }
@@ -82,6 +86,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const [stats, setStats] = useState<LiveManageStats>({
     total: 0,
     liveCount: 0,
+    scheduledCount: 0,
     endedCount: 0,
     totalViews: 0,
     totalLikes: 0,
@@ -91,8 +96,9 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const [canManageAll, setCanManageAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'ended'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'scheduled' | 'live' | 'ended'>('all');
   const [visFilter, setVisFilter] = useState<'all' | 'public' | 'internal'>('all');
+  const [scheduleOpen, setScheduleOpen] = useState(false);
 
   const [viewingStream, setViewingStream] = useState<LiveStreamDto | null>(null);
   const handleInspectStream = (stream: LiveStreamDto) => {
@@ -112,6 +118,8 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     allowLikes: true,
     allowReactions: true,
     allowedReactions: [...DEFAULT_LIVE_REACTIONS],
+    scheduledForLocal: '',
+    reminderLeadMinutes: 15,
   });
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -142,6 +150,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const computeStatsFromList = useCallback((list: LiveStreamDto[]): LiveManageStats => ({
     total: list.length,
     liveCount: list.filter((s) => s.status === 'live').length,
+    scheduledCount: list.filter((s) => s.status === 'scheduled').length,
     endedCount: list.filter((s) => s.status === 'ended').length,
     totalViews: list.reduce((sum, s) => sum + (Number(s.totalViews) || 0), 0),
     totalLikes: list.reduce((sum, s) => sum + (Number(s.likesCount) || 0), 0),
@@ -358,6 +367,14 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     }
   };
 
+  const toLocalDateTimeInput = (iso?: string | null): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (!Number.isFinite(d.getTime())) return '';
+    const offsetMs = d.getTimezoneOffset() * 60_000;
+    return new Date(d.getTime() - offsetMs).toISOString().slice(0, 16);
+  };
+
   const openEditModal = (stream: LiveStreamDto) => {
     setEditingStream(stream);
     setEditForm({
@@ -369,6 +386,8 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       allowLikes: stream.allowLikes,
       allowReactions: stream.allowReactions !== false,
       allowedReactions: stream.allowedReactions?.length ? [...stream.allowedReactions] : [...DEFAULT_LIVE_REACTIONS],
+      scheduledForLocal: stream.status === 'scheduled' ? toLocalDateTimeInput(stream.scheduledFor) : '',
+      reminderLeadMinutes: stream.reminderLeadMinutes || 15,
     });
   };
 
@@ -446,6 +465,16 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
     }
     setSavingEdit(true);
     try {
+      let scheduledForIso: string | undefined;
+      if (editingStream.status === 'scheduled' && editForm.scheduledForLocal) {
+        const parsed = new Date(editForm.scheduledForLocal);
+        if (!Number.isFinite(parsed.getTime())) {
+          onNotify('error', isEn ? 'Invalid scheduled date/time.' : 'تاریخ یا ساعت زمان‌بندی نامعتبر است.');
+          setSavingEdit(false);
+          return;
+        }
+        scheduledForIso = parsed.toISOString();
+      }
       const res = await updateLiveStreamApi(editingStream.id, {
         title: editForm.title.trim(),
         description: editForm.description.trim(),
@@ -455,6 +484,12 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         allowLikes: editForm.allowLikes,
         allowReactions: editForm.allowReactions,
         allowedReactions: editForm.allowedReactions,
+        ...(editingStream.status === 'scheduled'
+          ? {
+              scheduledFor: scheduledForIso,
+              reminderLeadMinutes: editForm.reminderLeadMinutes,
+            }
+          : {}),
       });
       setStreams((prev) => prev.map((s) => (s.id === res.stream.id ? res.stream : s)));
       setEditingStream(null);
@@ -502,6 +537,10 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
           ...prev,
           total: Math.max(0, prev.total - 1),
           liveCount: removed.status === 'live' ? Math.max(0, prev.liveCount - 1) : prev.liveCount,
+          scheduledCount:
+            removed.status === 'scheduled'
+              ? Math.max(0, (prev.scheduledCount || 0) - 1)
+              : prev.scheduledCount || 0,
           endedCount: removed.status === 'ended' ? Math.max(0, prev.endedCount - 1) : prev.endedCount,
           totalViews: Math.max(0, prev.totalViews - (removed.totalViews || 0)),
           totalLikes: Math.max(0, prev.totalLikes - (removed.likesCount || 0)),
@@ -527,6 +566,16 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const mutedCls = isLightMode ? 'text-slate-500' : 'text-slate-400';
 
   const buildMenuItems = (stream: LiveStreamDto): ActionMenuItem[] => [
+    ...(stream.status === 'scheduled' && canGoLive
+      ? [
+          {
+            id: 'start-now',
+            label: isEn ? 'Start Live Now' : 'شروع پخش همین الان',
+            icon: isPodcast ? Headphones : Radio,
+            onClick: () => onOpenGoLive(stream),
+          },
+        ]
+      : []),
     {
       id: 'view',
       label: stream.status === 'live'
@@ -611,7 +660,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         },
         {
           label: `${isEn ? 'Status' : 'وضعیت'}: ${
-            deletingStream.status === 'live' ? (isEn ? 'Live' : 'در حال پخش') : isEn ? 'Ended' : 'پایان‌یافته'
+            deletingStream.status === 'live'
+              ? isEn ? 'Live' : 'در حال پخش'
+              : deletingStream.status === 'scheduled'
+              ? isEn ? 'Scheduled' : 'زمان‌بندی‌شده'
+              : isEn ? 'Ended' : 'پایان‌یافته'
           }`,
         },
         {
@@ -679,21 +732,35 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               <span>{isEn ? 'Refresh' : 'بروزرسانی'}</span>
             </button>
             {canGoLive && (
-              <button
-                type="button"
-                onClick={onOpenGoLive}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer transition shadow-sm ${
-                  isPodcast ? 'bg-violet-600 hover:bg-violet-500' : 'bg-rose-600 hover:bg-rose-500'
-                }`}
-              >
-                {isPodcast ? <Headphones className="w-3.5 h-3.5" /> : <Radio className="w-3.5 h-3.5" />}
-                <span>{isPodcast ? (isEn ? 'Go Live (Podcast)' : 'شروع پخش زنده پادکست') : isEn ? 'Go Live' : 'شروع پخش زنده'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setScheduleOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border cursor-pointer transition ${
+                    isLightMode
+                      ? 'bg-white border-amber-300 text-amber-700 hover:bg-amber-50'
+                      : 'bg-amber-500/15 border-amber-500/35 text-amber-300 hover:bg-amber-500/25'
+                  }`}
+                >
+                  <CalendarClock className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Schedule Live' : 'زمان‌بندی لایو'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenGoLive()}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-white cursor-pointer transition shadow-sm ${
+                    isPodcast ? 'bg-violet-600 hover:bg-violet-500' : 'bg-rose-600 hover:bg-rose-500'
+                  }`}
+                >
+                  {isPodcast ? <Headphones className="w-3.5 h-3.5" /> : <Radio className="w-3.5 h-3.5" />}
+                  <span>{isPodcast ? (isEn ? 'Go Live (Podcast)' : 'شروع پخش زنده پادکست') : isEn ? 'Go Live' : 'شروع پخش زنده'}</span>
+                </button>
+              </>
             )}
           </div>
         </div>
 
-        <div className={`grid grid-cols-2 sm:grid-cols-5 gap-3 pt-3 border-t ${isLightMode ? 'border-slate-200/80' : 'border-white/10'}`}>
+        <div className={`grid grid-cols-2 sm:grid-cols-6 gap-3 pt-3 border-t ${isLightMode ? 'border-slate-200/80' : 'border-white/10'}`}>
           <div>
             <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Total Broadcasts' : 'کل پخش‌های زنده'}</div>
             <div className="text-lg font-extrabold tabular-nums mt-0.5">
@@ -710,6 +777,12 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                 </span>
               )}
               <span>{stats.liveCount.toLocaleString(isEn ? 'en-US' : 'fa-IR')}</span>
+            </div>
+          </div>
+          <div>
+            <div className={`text-[11px] ${mutedCls}`}>{isEn ? 'Scheduled' : 'زمان‌بندی‌شده'}</div>
+            <div className={`text-lg font-extrabold tabular-nums mt-0.5 ${(stats.scheduledCount || 0) > 0 ? 'text-amber-500' : ''}`}>
+              {(stats.scheduledCount || 0).toLocaleString(isEn ? 'en-US' : 'fa-IR')}
             </div>
           </div>
           <div>
@@ -747,10 +820,11 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
         </div>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'live' | 'ended')}
+          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'scheduled' | 'live' | 'ended')}
           className={`h-9 px-3 rounded-xl border text-xs font-medium focus:outline-none ${inputCls}`}
         >
           <option value="all">{isEn ? 'All statuses' : 'همه وضعیت‌ها'}</option>
+          <option value="scheduled">{isEn ? 'Scheduled (Upcoming)' : 'زمان‌بندی‌شده (به‌زودی)'}</option>
           <option value="live">{isEn ? 'Live now' : 'در حال پخش'}</option>
           <option value="ended">{isEn ? 'Ended' : 'پایان‌یافته'}</option>
         </select>
@@ -909,7 +983,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
             {streams.length === 0 && canGoLive && (
               <button
                 type="button"
-                onClick={onOpenGoLive}
+                onClick={() => onOpenGoLive()}
                 className={`mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-white text-xs font-bold cursor-pointer ${
                   isPodcast
                     ? 'bg-violet-600 hover:bg-violet-500'
@@ -1099,6 +1173,18 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                             <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
                             <span>{isEn ? 'LIVE' : 'زنده'}</span>
                           </span>
+                        ) : stream.status === 'scheduled' ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-500 text-[10px] font-bold">
+                              <CalendarClock className="w-3 h-3" />
+                              <span>{isEn ? 'Coming Soon' : 'به‌زودی'}</span>
+                            </span>
+                            {stream.scheduledFor && (
+                              <div className={`text-[10px] ${mutedCls}`}>
+                                {formatScheduledDateTime(stream.scheduledFor, isEn)}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <span
                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold ${
@@ -1111,48 +1197,82 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                       </td>
 
                       <td className="py-3 px-3 hidden sm:table-cell">
-                        <div className="flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
-                          <span className="inline-flex items-center gap-1" title={isEn ? 'Duration' : 'مدت'}>
-                            <Clock className="w-3 h-3 text-blue-500" />
-                            {formatLiveDuration(stream.durationSeconds)}
-                          </span>
-                          <span
-                            className="inline-flex items-center gap-1"
-                            title={
-                              isPodcast
-                                ? isEn ? 'Peak listeners' : 'اوج شنونده'
-                                : isEn ? 'Peak viewers' : 'اوج بیننده'
-                            }
-                          >
-                            <Users className="w-3 h-3 text-emerald-500" />
-                            {isLive ? stream.viewerCount : stream.peakViewers}
-                          </span>
-                          <span className="inline-flex items-center gap-1" title={isEn ? 'Total views' : 'کل بازدید'}>
-                            <Eye className="w-3 h-3 text-slate-400" />
-                            {stream.totalViews}
-                          </span>
-                          <span className="inline-flex items-center gap-1" title={isEn ? 'Likes' : 'لایک'}>
-                            <Heart className="w-3 h-3 text-rose-500" />
-                            {stream.likesCount}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void openCommentsModal(stream)}
-                            className="inline-flex items-center gap-1 hover:text-rose-500 transition cursor-pointer"
-                            title={isEn ? 'Read all comments' : 'مشاهده همه کامنت‌ها'}
-                          >
-                            <MessageSquare className="w-3 h-3 text-sky-500" />
-                            <span>{stream.commentsCount || 0}</span>
-                          </button>
-                        </div>
+                        {stream.status === 'scheduled' ? (
+                          <div className="flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
+                            <span
+                              className="inline-flex items-center gap-1 text-amber-500 font-semibold"
+                              title={isEn ? 'Web Push Reminders' : 'تعداد یادآورهای فعال'}
+                            >
+                              <Bell className="w-3 h-3" />
+                              {(stream.remindersCount || 0).toLocaleString(isEn ? 'en-US' : 'fa-IR')}
+                            </span>
+                            <span className={`text-[10px] ${mutedCls}`}>
+                              {isEn
+                                ? `${stream.reminderLeadMinutes || 15}m before`
+                                : `${stream.reminderLeadMinutes || 15} دقیقه قبل`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2.5 text-[11px] tabular-nums">
+                            <span className="inline-flex items-center gap-1" title={isEn ? 'Duration' : 'مدت'}>
+                              <Clock className="w-3 h-3 text-blue-500" />
+                              {formatLiveDuration(stream.durationSeconds)}
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-1"
+                              title={
+                                isPodcast
+                                  ? isEn ? 'Peak listeners' : 'اوج شنونده'
+                                  : isEn ? 'Peak viewers' : 'اوج بیننده'
+                              }
+                            >
+                              <Users className="w-3 h-3 text-emerald-500" />
+                              {isLive ? stream.viewerCount : stream.peakViewers}
+                            </span>
+                            <span className="inline-flex items-center gap-1" title={isEn ? 'Total views' : 'کل بازدید'}>
+                              <Eye className="w-3 h-3 text-slate-400" />
+                              {stream.totalViews}
+                            </span>
+                            <span className="inline-flex items-center gap-1" title={isEn ? 'Likes' : 'لایک'}>
+                              <Heart className="w-3 h-3 text-rose-500" />
+                              {stream.likesCount}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void openCommentsModal(stream)}
+                              className="inline-flex items-center gap-1 hover:text-rose-500 transition cursor-pointer"
+                              title={isEn ? 'Read all comments' : 'مشاهده همه کامنت‌ها'}
+                            >
+                              <MessageSquare className="w-3 h-3 text-sky-500" />
+                              <span>{stream.commentsCount || 0}</span>
+                            </button>
+                          </div>
+                        )}
                       </td>
 
                       <td className={`py-3 px-3 hidden xl:table-cell text-[11px] whitespace-nowrap ${mutedCls}`}>
-                        {formatPersianDate(stream.startedAt, isEn)}
+                        {stream.status === 'scheduled' && stream.scheduledFor
+                          ? formatScheduledDateTime(stream.scheduledFor, isEn)
+                          : formatPersianDate(stream.startedAt, isEn)}
                       </td>
 
                       <td className="py-3 px-4 text-end">
                         <div className="inline-flex items-center gap-1.5">
+                          {stream.status === 'scheduled' && canGoLive && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenGoLive(stream)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-white text-[11px] font-bold transition cursor-pointer ${
+                                isPodcast
+                                  ? 'bg-violet-600 hover:bg-violet-500'
+                                  : 'bg-rose-600 hover:bg-rose-500'
+                              }`}
+                              title={isEn ? 'Start broadcast now' : 'شروع پخش همین الان'}
+                            >
+                              {isPodcast ? <Headphones className="w-3 h-3" /> : <Radio className="w-3 h-3" />}
+                              <span className="hidden md:inline">{isEn ? 'Start' : 'شروع'}</span>
+                            </button>
+                          )}
                           {isLive && (
                             <button
                               type="button"
@@ -1246,6 +1366,38 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
                   <option value="internal">{isEn ? 'Internal (Signed-in users only)' : 'داخلی (فقط کاربران واردشده)'}</option>
                 </select>
               </div>
+              {editingStream.status === 'scheduled' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold block">
+                      {isEn ? 'Scheduled start' : 'تاریخ و ساعت شروع'}
+                    </label>
+                    <input
+                      type="datetime-local"
+                      value={editForm.scheduledForLocal}
+                      onChange={(e) => setEditForm({ ...editForm, scheduledForLocal: e.target.value })}
+                      className={`w-full h-10 px-3 rounded-xl border text-xs focus:outline-none ${inputCls}`}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-semibold block">
+                      {isEn ? 'Reminder before start' : 'زمان ارسال یادآور'}
+                    </label>
+                    <select
+                      value={editForm.reminderLeadMinutes}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, reminderLeadMinutes: Number(e.target.value) || 15 })
+                      }
+                      className={`w-full h-10 px-3 rounded-xl border text-xs focus:outline-none ${inputCls}`}
+                    >
+                      <option value={5}>{isEn ? '5 min before' : '۵ دقیقه قبل'}</option>
+                      <option value={15}>{isEn ? '15 min before' : '۱۵ دقیقه قبل'}</option>
+                      <option value={30}>{isEn ? '30 min before' : '۳۰ دقیقه قبل'}</option>
+                      <option value={60}>{isEn ? '60 min before' : '۱ ساعت قبل'}</option>
+                    </select>
+                  </div>
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-4 pt-1">
                 <label className="inline-flex items-center gap-2 text-xs cursor-pointer">
                   <input
@@ -1617,6 +1769,35 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
           onClose={() => setViewingStream(null)}
         />
       )}
+
+      {/* Schedule Future Live Modal */}
+      <ScheduleLiveModal
+        open={scheduleOpen}
+        kind={kind}
+        isLightMode={isLightMode}
+        isRtl={isRtl}
+        isEn={isEn}
+        onClose={() => setScheduleOpen(false)}
+        onScheduled={(created) => {
+          setScheduleOpen(false);
+          setStreams((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+          setStats((prev) => {
+            const next = {
+              ...prev,
+              total: prev.total + 1,
+              scheduledCount: (prev.scheduledCount || 0) + 1,
+            };
+            onStatsChange?.(next);
+            return next;
+          });
+          onNotify(
+            'success',
+            isEn
+              ? `"${created.title}" scheduled successfully.`
+              : `پخش زنده «${created.title}» با موفقیت زمان‌بندی شد.`
+          );
+        }}
+      />
     </div>
   );
 };

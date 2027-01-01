@@ -1,6 +1,6 @@
 import { getAuthToken } from './httpAuth';
 
-export type LiveStreamStatus = 'live' | 'ended';
+export type LiveStreamStatus = 'scheduled' | 'live' | 'ended';
 export type LiveStreamVisibility = 'public' | 'internal';
 export type LiveStreamKind = 'video' | 'podcast';
 export type LiveQualityPreset = '720p' | '480p' | '360p';
@@ -84,6 +84,9 @@ export interface LiveStreamDto {
   publishedItemId?: string | null;
   publishedItemType?: 'video' | 'podcast' | null;
   publishedAt?: string | null;
+  scheduledFor?: string | null;
+  reminderLeadMinutes?: number;
+  remindersCount?: number;
 }
 
 export interface LiveChannelOption {
@@ -260,7 +263,7 @@ export function buildLiveReplayUrl(
 }
 
 export async function fetchLiveStreams(params?: {
-  status?: 'live' | 'ended' | 'all';
+  status?: 'scheduled' | 'live' | 'ended' | 'all';
   categoryId?: string;
   kind?: LiveStreamKind | 'all';
 }): Promise<{
@@ -281,6 +284,7 @@ export async function fetchLiveStreams(params?: {
 export interface LiveManageStats {
   total: number;
   liveCount: number;
+  scheduledCount?: number;
   endedCount: number;
   totalViews: number;
   totalLikes: number;
@@ -289,7 +293,7 @@ export interface LiveManageStats {
 }
 
 export async function fetchManageLiveStreams(params?: {
-  status?: 'live' | 'ended' | 'all';
+  status?: 'scheduled' | 'live' | 'ended' | 'all';
   categoryId?: string;
   kind?: LiveStreamKind | 'all';
 }): Promise<{
@@ -381,6 +385,78 @@ export async function createLiveStream(payload: {
   return parseJson(res);
 }
 
+export async function scheduleLiveStreamApi(payload: {
+  streamKind?: LiveStreamKind;
+  title: string;
+  description?: string;
+  categoryId: string;
+  visibility?: LiveStreamVisibility;
+  showOnHome?: boolean;
+  allowChat?: boolean;
+  allowLikes?: boolean;
+  allowReactions?: boolean;
+  allowedReactions?: string[];
+  previewImageDataUrl?: string | null;
+  scheduledFor: string;
+  reminderLeadMinutes?: number;
+}): Promise<{
+  success: boolean;
+  scheduled: boolean;
+  stream: LiveStreamDto;
+}> {
+  const res = await fetch('/api/live/streams', {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify(payload),
+  });
+  return parseJson(res);
+}
+
+export async function startScheduledLiveStreamApi(
+  streamId: string,
+  payload?: {
+    qualityPreset?: LiveQualityPreset;
+    deviceType?: 'mobile' | 'desktop';
+    previewImageDataUrl?: string | null;
+  }
+): Promise<{
+  stream: LiveStreamDto;
+  broadcasterKey: string;
+  iceServers: RTCIceServer[];
+  useRelayOnly?: boolean;
+}> {
+  const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}/start`, {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify(payload || {}),
+  });
+  return parseJson(res);
+}
+
+export async function subscribeLiveReminderApi(
+  streamId: string,
+  subscription: PushSubscriptionJSON
+): Promise<{ success: boolean; reminded: boolean; remindersCount: number }> {
+  const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}/remind`, {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify({ subscription }),
+  });
+  return parseJson(res);
+}
+
+export async function unsubscribeLiveReminderApi(
+  streamId: string,
+  endpoint: string
+): Promise<{ success: boolean; reminded: boolean; remindersCount: number }> {
+  const res = await fetch(`/api/live/public/streams/${encodeURIComponent(streamId)}/remind`, {
+    method: 'DELETE',
+    headers: authHeaders(true),
+    body: JSON.stringify({ endpoint }),
+  });
+  return parseJson(res);
+}
+
 export async function updateLiveStreamApi(
   streamId: string,
   payload: {
@@ -392,6 +468,8 @@ export async function updateLiveStreamApi(
     allowLikes?: boolean;
     allowReactions?: boolean;
     allowedReactions?: string[];
+    scheduledFor?: string;
+    reminderLeadMinutes?: number;
   }
 ): Promise<{ stream: LiveStreamDto }> {
   const res = await fetch(`/api/live/streams/${encodeURIComponent(streamId)}`, {

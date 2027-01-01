@@ -2,10 +2,21 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import type { WebSocket } from 'ws';
+import * as webpush from 'web-push';
+import { getOrCreateVapidKeys, isValidPushEndpoint } from './galleryService';
 
-export type LiveStreamStatus = 'live' | 'ended';
+export type LiveStreamStatus = 'scheduled' | 'live' | 'ended';
 export type LiveStreamVisibility = 'public' | 'internal';
 export type LiveStreamKind = 'video' | 'podcast';
+
+export interface LiveReminderSubscription {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+  createdAt: string;
+}
 
 export const DEFAULT_LIVE_REACTIONS: string[] = ['❤️', '👍', '🔥', '👏', '😂', '😮'];
 
@@ -58,6 +69,11 @@ export interface LiveStreamRecord {
   publishedItemId?: string | null;
   publishedItemType?: 'video' | 'podcast' | null;
   publishedAt?: string | null;
+  scheduledFor?: string | null;
+  reminderLeadMinutes?: number;
+  reminderSentAt?: string | null;
+  startedPushSentAt?: string | null;
+  reminders?: LiveReminderSubscription[];
   broadcasterKeyHash: string;
   chatMessages: LiveChatMessage[];
 }
@@ -98,6 +114,9 @@ export interface LiveStreamPublicDto {
   publishedItemId: string | null;
   publishedItemType: 'video' | 'podcast' | null;
   publishedAt: string | null;
+  scheduledFor: string | null;
+  reminderLeadMinutes: number;
+  remindersCount: number;
 }
 
 export interface ViewerSession {
@@ -552,6 +571,13 @@ export function initLiveStreams(): void {
           publishedItemId: typeof item.publishedItemId === 'string' && item.publishedItemId ? item.publishedItemId : null,
           publishedItemType: item.publishedItemType === 'podcast' || item.publishedItemType === 'video' ? item.publishedItemType : null,
           publishedAt: typeof item.publishedAt === 'string' && item.publishedAt ? item.publishedAt : null,
+          scheduledFor: typeof item.scheduledFor === 'string' && item.scheduledFor ? item.scheduledFor : null,
+          reminderLeadMinutes: clampReminderLeadMinutes(item.reminderLeadMinutes),
+          reminderSentAt: typeof item.reminderSentAt === 'string' && item.reminderSentAt ? item.reminderSentAt : null,
+          startedPushSentAt: typeof item.startedPushSentAt === 'string' && item.startedPushSentAt ? item.startedPushSentAt : null,
+          reminders: Array.isArray(item.reminders)
+            ? item.reminders.filter((r: any) => r && typeof r.endpoint === 'string' && r.p256dh && r.auth).slice(0, MAX_REMINDERS_PER_STREAM)
+            : [],
           chatMessages: Array.isArray(item.chatMessages) ? item.chatMessages.slice(-MAX_CHAT_HISTORY) : [],
           previewImageDataUrl: validatePreviewFrameDataUrl(item.previewImageDataUrl),
         });
@@ -652,13 +678,16 @@ export function toPublicLiveDto(record: LiveStreamRecord): LiveStreamPublicDto {
     publishedItemId: record.publishedItemId || null,
     publishedItemType: record.publishedItemType || null,
     publishedAt: record.publishedAt || null,
+    scheduledFor: record.scheduledFor || null,
+    reminderLeadMinutes: clampReminderLeadMinutes(record.reminderLeadMinutes),
+    remindersCount: Array.isArray(record.reminders) ? record.reminders.length : 0,
   };
 }
 
 export function listStreams(options: {
   includeInternal: boolean;
   includeHiddenFromHome?: boolean;
-  status?: 'live' | 'ended' | 'all';
+  status?: 'scheduled' | 'live' | 'ended' | 'all';
   categoryId?: string;
   kind?: LiveStreamKind | 'all';
 }): LiveStreamPublicDto[] {
@@ -678,10 +707,18 @@ export function listStreams(options: {
     out.push(toPublicLiveDto(record));
   }
 
+  const statusRank = (s: LiveStreamStatus) => (s === 'live' ? 0 : s === 'scheduled' ? 1 : 2);
   out.sort((a, b) => {
-    if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+    const ra = statusRank(a.status);
+    const rb = statusRank(b.status);
+    if (ra !== rb) return ra - rb;
     if (a.status === 'live' && b.viewerCount !== a.viewerCount) {
       return b.viewerCount - a.viewerCount;
+    }
+    if (a.status === 'scheduled') {
+      const ta = new Date(a.scheduledFor || a.startedAt).getTime();
+      const tb = new Date(b.scheduledFor || b.startedAt).getTime();
+      return ta - tb;
     }
     return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
   });
@@ -769,6 +806,287 @@ export function verifyBroadcasterKey(record: LiveStreamRecord, candidateKey: str
   }
 }
 
+const MAX_REMINDERS_PER_STREAM = 5000;
+const REMINDER_CHECK_INTERVAL_MS = 20_000;
+let reminderSchedulerTimer: ReturnType<typeof setInterval> | null = null;
+
+export function clampReminderLeadMinutes(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 15;
+  return Math.max(1, Math.min(1440, Math.round(n)));
+}
+
+export function validateFutureScheduledIso(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const ms = Date.parse(raw.trim());
+  if (!Number.isFinite(ms)) return null;
+  const now = Date.now();
+  // Must be at least 30s ahead and within 1 year
+  if (ms < now + 30_000 || ms > now + 366 * 24 * 60 * 60 * 1000) return null;
+  return new Date(ms).toISOString();
+}
+
+export function createScheduledLiveStream(input: {
+  streamKind?: LiveStreamKind;
+  title: string;
+  description?: string;
+  categoryId: string;
+  categoryName: string;
+  categoryColor?: string;
+  visibility?: LiveStreamVisibility;
+  showOnHome?: boolean;
+  hostUserId: string;
+  hostUsername: string;
+  hostFullName: string;
+  allowChat?: boolean;
+  allowLikes?: boolean;
+  allowReactions?: boolean;
+  allowedReactions?: string[];
+  qualityPreset?: '720p' | '480p' | '360p';
+  deviceType?: 'mobile' | 'desktop' | 'unknown';
+  previewImageDataUrl?: string | null;
+  scheduledFor: string;
+  reminderLeadMinutes?: number;
+}): { record: LiveStreamRecord; dto: LiveStreamPublicDto } {
+  const id = `live-${Date.now()}-${crypto.randomBytes(5).toString('hex')}`;
+  const placeholderKey = crypto.randomBytes(24).toString('hex');
+  const streamKind: LiveStreamKind = input.streamKind === 'podcast' ? 'podcast' : 'video';
+  const quality: '720p' | '480p' | '360p' =
+    input.qualityPreset === '480p' || input.qualityPreset === '360p' ? input.qualityPreset : '720p';
+  const deviceType: 'mobile' | 'desktop' | 'unknown' =
+    input.deviceType === 'mobile' || input.deviceType === 'desktop' ? input.deviceType : 'unknown';
+
+  const record: LiveStreamRecord = {
+    id,
+    streamKind,
+    title: sanitizePlainText(input.title, 140) || (streamKind === 'podcast' ? 'پخش زنده پادکست' : 'پخش زنده'),
+    description: sanitizePlainText(input.description, 2000),
+    categoryId: sanitizePlainText(input.categoryId, 120),
+    categoryName: sanitizePlainText(input.categoryName, 140) || 'کانال عمومی',
+    categoryColor: sanitizePlainText(input.categoryColor, 32) || (streamKind === 'podcast' ? 'violet' : 'rose'),
+    visibility: input.visibility === 'internal' ? 'internal' : 'public',
+    showOnHome: input.showOnHome !== false,
+    status: 'scheduled',
+    hostUserId: input.hostUserId,
+    hostUsername: input.hostUsername,
+    hostFullName: sanitizePlainText(input.hostFullName, 120) || input.hostUsername,
+    allowChat: input.allowChat !== false,
+    allowLikes: input.allowLikes !== false,
+    allowReactions: input.allowReactions !== false,
+    allowedReactions: sanitizeAllowedReactions(input.allowedReactions),
+    qualityPreset: quality,
+    deviceType,
+    startedAt: input.scheduledFor,
+    endedAt: null,
+    durationSeconds: 0,
+    peakViewers: 0,
+    totalViews: 0,
+    likesCount: 0,
+    previewImageDataUrl: validatePreviewFrameDataUrl(input.previewImageDataUrl),
+    scheduledFor: input.scheduledFor,
+    reminderLeadMinutes: clampReminderLeadMinutes(input.reminderLeadMinutes),
+    reminderSentAt: null,
+    startedPushSentAt: null,
+    reminders: [],
+    broadcasterKeyHash: hashBroadcasterKey(placeholderKey),
+    chatMessages: [],
+  };
+
+  streamsMap.set(id, record);
+  scheduleSave();
+  return { record, dto: toPublicLiveDto(record) };
+}
+
+export function startScheduledLiveStream(
+  streamId: string,
+  opts?: { qualityPreset?: '720p' | '480p' | '360p'; deviceType?: 'mobile' | 'desktop' | 'unknown'; previewImageDataUrl?: string | null }
+): { record: LiveStreamRecord; dto: LiveStreamPublicDto; broadcasterKey: string } | null {
+  const record = streamsMap.get(streamId);
+  if (!record || record.status !== 'scheduled') return null;
+
+  const broadcasterKey = crypto.randomBytes(24).toString('hex');
+  const nowIso = new Date().toISOString();
+  record.status = 'live';
+  record.startedAt = nowIso;
+  record.endedAt = null;
+  record.durationSeconds = 0;
+  record.broadcasterKeyHash = hashBroadcasterKey(broadcasterKey);
+  if (opts?.qualityPreset === '720p' || opts?.qualityPreset === '480p' || opts?.qualityPreset === '360p') {
+    record.qualityPreset = opts.qualityPreset;
+  }
+  if (opts?.deviceType === 'mobile' || opts?.deviceType === 'desktop') {
+    record.deviceType = opts.deviceType;
+  }
+  if (typeof opts?.previewImageDataUrl === 'string') {
+    const validCover = validatePreviewFrameDataUrl(opts.previewImageDataUrl);
+    if (validCover) record.previewImageDataUrl = validCover;
+  }
+  getOrCreateRoom(streamId);
+  scheduleSave();
+  return { record, dto: toPublicLiveDto(record), broadcasterKey };
+}
+
+export function saveStreamReminder(
+  streamId: string,
+  sub: { endpoint: string; p256dh: string; auth: string },
+  userAgent = ''
+): { remindersCount: number } {
+  const record = streamsMap.get(streamId);
+  if (!record) throw new Error('پخش زنده یافت نشد.');
+  if (record.status !== 'scheduled') {
+    throw new Error('یادآور فقط برای پخش‌های زمان‌بندی‌شده قابل فعال‌سازی است.');
+  }
+  const endpoint = String(sub.endpoint || '').trim();
+  const p256dh = String(sub.p256dh || '').trim();
+  const auth = String(sub.auth || '').trim();
+  if (!isValidPushEndpoint(endpoint) || !p256dh || !auth || p256dh.length > 512 || auth.length > 256) {
+    throw new Error('اطلاعات اشتراک اعلان مرورگر نامعتبر است.');
+  }
+  const list = Array.isArray(record.reminders) ? record.reminders : [];
+  const id = `lrem-${crypto.createHash('sha256').update(`${streamId}:${endpoint}`).digest('hex').slice(0, 20)}`;
+  const existingIdx = list.findIndex((r) => r.endpoint === endpoint);
+  const entry: LiveReminderSubscription = {
+    id,
+    endpoint,
+    p256dh,
+    auth,
+    userAgent: sanitizePlainText(userAgent, 250),
+    createdAt: new Date().toISOString(),
+  };
+  if (existingIdx >= 0) {
+    list[existingIdx] = entry;
+  } else {
+    if (list.length >= MAX_REMINDERS_PER_STREAM) {
+      throw new Error('ظرفیت یادآورهای این پخش تکمیل شده است.');
+    }
+    list.push(entry);
+  }
+  record.reminders = list;
+  scheduleSave();
+  return { remindersCount: list.length };
+}
+
+export function removeStreamReminder(streamId: string, endpoint: string): { remindersCount: number } {
+  const record = streamsMap.get(streamId);
+  if (!record) throw new Error('پخش زنده یافت نشد.');
+  const cleanEndpoint = String(endpoint || '').trim();
+  if (!cleanEndpoint) {
+    return { remindersCount: Array.isArray(record.reminders) ? record.reminders.length : 0 };
+  }
+  const list = Array.isArray(record.reminders) ? record.reminders : [];
+  const next = list.filter((r) => r.endpoint !== cleanEndpoint);
+  if (next.length !== list.length) {
+    record.reminders = next;
+    scheduleSave();
+  }
+  return { remindersCount: next.length };
+}
+
+export async function dispatchStreamPushNotifications(
+  streamId: string,
+  kind: 'reminder' | 'started'
+): Promise<{ sent: number; failed: number }> {
+  const record = streamsMap.get(streamId);
+  if (!record) return { sent: 0, failed: 0 };
+
+  if (kind === 'reminder' && record.reminderSentAt) return { sent: 0, failed: 0 };
+  if (kind === 'started' && record.startedPushSentAt) return { sent: 0, failed: 0 };
+
+  const nowIso = new Date().toISOString();
+  if (kind === 'reminder') record.reminderSentAt = nowIso;
+  if (kind === 'started') record.startedPushSentAt = nowIso;
+  scheduleSave();
+
+  const subs = Array.isArray(record.reminders) ? [...record.reminders] : [];
+  if (subs.length === 0) return { sent: 0, failed: 0 };
+
+  try {
+    await getOrCreateVapidKeys();
+  } catch (err) {
+    console.warn('[LivePush] VAPID init warning:', (err as any)?.message || err);
+    return { sent: 0, failed: subs.length };
+  }
+
+  const isPodcast = record.streamKind === 'podcast';
+  const lead = clampReminderLeadMinutes(record.reminderLeadMinutes);
+  const title =
+    kind === 'started'
+      ? isPodcast
+        ? `پادکست زنده آغاز شد: ${record.title}`
+        : `پخش زنده آغاز شد: ${record.title}`
+      : isPodcast
+      ? `یادآور پادکست زنده (${lead} دقیقه دیگر)`
+      : `یادآور پخش زنده (${lead} دقیقه دیگر)`;
+
+  const body =
+    kind === 'started'
+      ? `${record.hostFullName} در «${record.categoryName}» هم‌اکنون روی آنتن است.`
+      : `«${record.title}» با اجرای ${record.hostFullName} در «${record.categoryName}» به‌زودی شروع می‌شود.`;
+
+  const payload = JSON.stringify({
+    title,
+    body,
+    url: `/?live=${encodeURIComponent(record.id)}`,
+    icon: '/favicon.svg',
+    badge: '/favicon.svg',
+    tag: `vg-live-${record.id}-${kind}`,
+  });
+
+  const expired = new Set<string>();
+  let sent = 0;
+  let failed = 0;
+
+  await Promise.allSettled(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          payload,
+          { TTL: 3600 }
+        );
+        sent += 1;
+      } catch (err: any) {
+        failed += 1;
+        const code = Number(err?.statusCode || 0);
+        if (code === 404 || code === 410) {
+          expired.add(sub.endpoint);
+        }
+      }
+    })
+  );
+
+  if (expired.size > 0 && Array.isArray(record.reminders)) {
+    record.reminders = record.reminders.filter((r) => !expired.has(r.endpoint));
+    scheduleSave();
+  }
+
+  return { sent, failed };
+}
+
+export function startLiveReminderScheduler(): void {
+  if (reminderSchedulerTimer) return;
+  reminderSchedulerTimer = setInterval(() => {
+    const now = Date.now();
+    for (const record of streamsMap.values()) {
+      if (record.status !== 'scheduled' || !record.scheduledFor || record.reminderSentAt) continue;
+      const targetMs = Date.parse(record.scheduledFor);
+      if (!Number.isFinite(targetMs)) continue;
+      const leadMs = clampReminderLeadMinutes(record.reminderLeadMinutes) * 60_000;
+      const diff = targetMs - now;
+      // Fire once inside the reminder window (and skip stale broadcasts older than 30 min past start)
+      if (diff <= leadMs && diff >= -30 * 60_000) {
+        void dispatchStreamPushNotifications(record.id, 'reminder').catch(() => {});
+      }
+    }
+  }, REMINDER_CHECK_INTERVAL_MS);
+  if (typeof reminderSchedulerTimer.unref === 'function') {
+    reminderSchedulerTimer.unref();
+  }
+}
+
 export function updateLiveStreamMeta(
   streamId: string,
   patch: {
@@ -780,6 +1098,8 @@ export function updateLiveStreamMeta(
     allowedReactions?: string[];
     showOnHome?: boolean;
     visibility?: LiveStreamVisibility;
+    scheduledFor?: string;
+    reminderLeadMinutes?: number;
   }
 ): LiveStreamPublicDto | null {
   const record = streamsMap.get(streamId);
@@ -800,6 +1120,19 @@ export function updateLiveStreamMeta(
   if (typeof patch.showOnHome === 'boolean') record.showOnHome = patch.showOnHome;
   if (patch.visibility === 'public' || patch.visibility === 'internal') {
     record.visibility = patch.visibility;
+  }
+  if (record.status === 'scheduled') {
+    if (typeof patch.scheduledFor === 'string') {
+      const validIso = validateFutureScheduledIso(patch.scheduledFor);
+      if (validIso && validIso !== record.scheduledFor) {
+        record.scheduledFor = validIso;
+        record.startedAt = validIso;
+        record.reminderSentAt = null;
+      }
+    }
+    if (patch.reminderLeadMinutes !== undefined) {
+      record.reminderLeadMinutes = clampReminderLeadMinutes(patch.reminderLeadMinutes);
+    }
   }
   scheduleSave();
   return toPublicLiveDto(record);

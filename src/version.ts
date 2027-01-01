@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.38.0';
+export const APP_VERSION = '1.39.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.39.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'زمان‌بندی پخش زنده، شمارش معکوس و یادآوری مرورگر (Web Push)',
+    title_en: 'Scheduled Live Broadcasts with Countdown Timer & Web Push Reminders',
+    changes: [
+      'افزودن قابلیت زمان‌بندی پخش زنده آینده (ویدیویی و پادکست) با تعیین تاریخ و ساعت شروع، زمان ارسال یادآور (۵، ۱۵، ۳۰ یا ۶۰ دقیقه قبل)، کاور، سطح دسترسی و نمایش در صفحه اصلی',
+      'افزودن زمان‌بند سمت سرور و اتصال مستقیم به زیرساخت Web Push برای ارسال خودکار اعلان پیش از شروع و هنگام آغاز پخش زنده بدون ارسال تکراری',
+      'نمایش کارت‌های «به‌زودی» همراه با شمارش معکوس زنده، تعداد یادآورهای ثبت‌شده و دکمه تعاملی «یادآوری کن» در صفحه اصلی، صفحه پخش زنده و صفحه انتظار پخش‌کننده',
+      'افزودن دکمه زمان‌بندی، فیلتر وضعیت «زمان‌بندی‌شده»، نمایش شمارش یادآورها و دکمه «شروع پخش» در پنل مدیریت با انتقال خودکار اطلاعات به استودیوی ویدیو یا پادکست',
+    ],
+    changes_en: [
+      'Added scheduling for upcoming video and podcast live broadcasts with start date/time, reminder lead time (5/15/30/60 min), cover image, visibility, and homepage toggle',
+      'Added a server-side reminder scheduler using the existing VAPID Web Push setup to send duplicate-free pre-start and broadcast-started browser alerts',
+      'Rendered Coming Soon cards with live ticking countdowns, reminder counts, and interactive Remind Me Web Push buttons across the homepage shelf, Live page, and viewer waiting room',
+      'Added a Schedule Live modal, scheduled status filter, reminder metrics, scheduled time editing, and Start Now studio handoff in the management tab',
+    ],
+  },
   {
     version: '1.38.0',
     releaseDate: '2027-01-01',

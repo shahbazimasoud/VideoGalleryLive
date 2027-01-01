@@ -32,6 +32,7 @@ import {
   buildLiveShareUrl,
   CoHostDto,
   createLiveStream,
+  startScheduledLiveStreamApi,
   DEFAULT_LIVE_REACTIONS,
   detectDeviceKind,
   endLiveStreamApi,
@@ -74,6 +75,7 @@ interface GoLivePodcastStudioModalProps {
   isRtl: boolean;
   isEn: boolean;
   defaultCategoryId?: string;
+  scheduledStream?: LiveStreamDto | null;
   onClose: () => void;
   onStreamStarted?: (stream: LiveStreamDto) => void;
   onStreamEnded?: (stream: LiveStreamDto) => void;
@@ -243,6 +245,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   isRtl,
   isEn,
   defaultCategoryId,
+  scheduledStream = null,
   onClose,
   onStreamStarted,
   onStreamEnded,
@@ -565,12 +568,28 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     recordedChunksRef.current = [];
     setLoadingChannels(true);
 
+    if (scheduledStream) {
+      setTitle(scheduledStream.title || '');
+      setDescription(scheduledStream.description || '');
+      setCategoryId(scheduledStream.categoryId || '');
+      setVisibility(scheduledStream.visibility || 'public');
+      setShowOnHome(scheduledStream.showOnHome !== false);
+      setAllowChat(scheduledStream.allowChat !== false);
+      setAllowLikes(scheduledStream.allowLikes !== false);
+      setAllowReactions(scheduledStream.allowReactions !== false);
+      if (scheduledStream.allowedReactions?.length) {
+        setAllowedReactions([...scheduledStream.allowedReactions]);
+      }
+      setCoverDataUrl(scheduledStream.previewImageDataUrl || null);
+    }
+
     fetchLiveChannels('podcast')
       .then((res) => {
         const list = res.channels || [];
         setChannels(list);
-        if (defaultCategoryId && list.some((c) => c.id === defaultCategoryId)) {
-          setCategoryId(defaultCategoryId);
+        const preferred = scheduledStream?.categoryId || defaultCategoryId;
+        if (preferred && list.some((c) => c.id === preferred)) {
+          setCategoryId(preferred);
         } else if (list.length > 0) {
           setCategoryId(list[0].id);
         } else {
@@ -807,20 +826,25 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     }
 
     try {
-      const created = await createLiveStream({
-        streamKind: 'podcast',
-        title: title.trim(),
-        description: description.trim(),
-        categoryId,
-        visibility,
-        showOnHome,
-        allowChat,
-        allowLikes,
-        allowReactions,
-        allowedReactions,
-        deviceType: deviceKind,
-        previewImageDataUrl: coverDataUrl,
-      });
+      const created = scheduledStream
+        ? await startScheduledLiveStreamApi(scheduledStream.id, {
+            deviceType: deviceKind,
+            previewImageDataUrl: coverDataUrl,
+          })
+        : await createLiveStream({
+            streamKind: 'podcast',
+            title: title.trim(),
+            description: description.trim(),
+            categoryId,
+            visibility,
+            showOnHome,
+            allowChat,
+            allowLikes,
+            allowReactions,
+            allowedReactions,
+            deviceType: deviceKind,
+            previewImageDataUrl: coverDataUrl,
+          });
 
       setActiveStream(created.stream);
       setViewerCount(created.stream.viewerCount || 0);

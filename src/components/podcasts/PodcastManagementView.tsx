@@ -100,6 +100,7 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
   const [canGoLivePodcastServer, setCanGoLivePodcastServer] = useState(false);
   const [livePodcastActiveCount, setLivePodcastActiveCount] = useState(0);
   const [goLivePodcastOpen, setGoLivePodcastOpen] = useState(false);
+  const [scheduledPodcastToStart, setScheduledPodcastToStart] = useState<import('../../services/liveApi').LiveStreamDto | null>(null);
   const [liveRefreshSignal, setLiveRefreshSignal] = useState(0);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -808,7 +809,10 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
             {canGoLivePodcast && (
               <button
                 type="button"
-                onClick={() => setGoLivePodcastOpen(true)}
+                onClick={() => {
+                  setScheduledPodcastToStart(null);
+                  setGoLivePodcastOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-violet-600 hover:bg-violet-500 text-white shadow-lg shadow-violet-600/25 transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Radio className="w-3.5 h-3.5 animate-pulse" />
@@ -947,7 +951,10 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
           isEn={isEn}
           canGoLive={canGoLivePodcast}
           refreshSignal={liveRefreshSignal}
-          onOpenGoLive={() => setGoLivePodcastOpen(true)}
+          onOpenGoLive={(scheduled) => {
+            setScheduledPodcastToStart(scheduled || null);
+            setGoLivePodcastOpen(true);
+          }}
           onNotify={showToast}
           onStatsChange={handleLiveStatsChange}
         />
@@ -2327,7 +2334,11 @@ export const PodcastManagementView: React.FC<PodcastManagementViewProps> = ({
         isRtl={isRtl}
         isEn={isEn}
         defaultCategoryId={categoryFilter !== 'all' ? categoryFilter : undefined}
-        onClose={() => setGoLivePodcastOpen(false)}
+        scheduledStream={scheduledPodcastToStart}
+        onClose={() => {
+          setGoLivePodcastOpen(false);
+          setScheduledPodcastToStart(null);
+        }}
         onStreamStarted={(s) => {
           setLiveRefreshSignal((n) => n + 1);
           setActiveSubTab('live');

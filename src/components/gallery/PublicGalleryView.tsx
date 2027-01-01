@@ -376,7 +376,10 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
             setLiveStreams((prev) => prev.filter((s) => s.id !== msg.streamId));
             setActiveLiveStream((prev) => (prev && prev.id === msg.streamId ? null : prev));
           } else if (
-            (msg.type === 'live:started' || msg.type === 'live:updated' || msg.type === 'live:ended') &&
+            (msg.type === 'live:scheduled' ||
+              msg.type === 'live:started' ||
+              msg.type === 'live:updated' ||
+              msg.type === 'live:ended') &&
             msg.stream?.id
           ) {
             setLiveStreams((prev) => {
@@ -391,9 +394,19 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
               };
               const filtered = prev.filter((s) => s.id !== merged.id);
               const next = [merged, ...filtered];
+              const rank = (st: LiveStreamDto['status']) =>
+                st === 'live' ? 0 : st === 'scheduled' ? 1 : 2;
               next.sort((a, b) => {
-                if (a.status !== b.status) return a.status === 'live' ? -1 : 1;
+                const ra = rank(a.status);
+                const rb = rank(b.status);
+                if (ra !== rb) return ra - rb;
                 if (a.status === 'live' && b.viewerCount !== a.viewerCount) return b.viewerCount - a.viewerCount;
+                if (a.status === 'scheduled') {
+                  return (
+                    (Date.parse(a.scheduledFor || '') || Infinity) -
+                    (Date.parse(b.scheduledFor || '') || Infinity)
+                  );
+                }
                 return new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime();
               });
               return next;
@@ -1760,6 +1773,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                 onSelectStream={handleSelectLiveStream}
                 onOpenGoLive={() => setGoLiveOpen(true)}
                 onOpenGoLivePodcast={() => setGoLivePodcastOpen(true)}
+                onNotify={showToast}
               />
             ) : isPodcastView ? (
               <div className="space-y-8">
@@ -1777,6 +1791,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                     channelTitle={podcastCategories.find((c) => c.id === selectedPodcastCatId)?.name}
                     onSelectStream={handleSelectLiveStream}
                     onViewAllLive={() => selectFeed('live')}
+                    onNotify={showToast}
                   />
                 )}
                 <PublicPodcastSection
@@ -1815,6 +1830,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
                 channelTitle={activeCategory?.name}
                 onSelectStream={handleSelectLiveStream}
                 onViewAllLive={() => selectFeed('live')}
+                onNotify={showToast}
               />
             )}
             {error && (

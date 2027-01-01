@@ -44,7 +44,7 @@ import { initVideoGallery } from './server/galleryService';
 import { podcastRouter } from './server/podcastRoutes';
 import { initPodcastGallery } from './server/podcastService';
 import { liveRouter } from './server/liveRoutes';
-import { initLiveStreams } from './server/liveService';
+import { initLiveStreams, startLiveReminderScheduler } from './server/liveService';
 import { attachLiveWebSocketServer } from './server/liveWsHub';
 import { initServerTime } from './server/serverTimeManager';
 import {
@@ -641,6 +641,7 @@ async function startServer() {
   }
   try {
     initLiveStreams();
+    startLiveReminderScheduler();
   } catch (err) {
     console.warn('[Live] Initialization warning:', (err as any)?.message || err);
   }

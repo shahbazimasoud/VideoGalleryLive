@@ -35,6 +35,7 @@ import {
 import {
   buildLiveShareUrl,
   createLiveStream,
+  startScheduledLiveStreamApi,
   DEFAULT_LIVE_REACTIONS,
   detectDeviceKind,
   endLiveStreamApi,
@@ -67,6 +68,7 @@ interface GoLiveStudioModalProps {
   isRtl: boolean;
   isEn: boolean;
   defaultCategoryId?: string;
+  scheduledStream?: LiveStreamDto | null;
   onClose: () => void;
   onStreamStarted?: (stream: LiveStreamDto) => void;
   onStreamEnded?: (stream: LiveStreamDto) => void;
@@ -180,6 +182,7 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
   isRtl,
   isEn,
   defaultCategoryId,
+  scheduledStream = null,
   onClose,
   onStreamStarted,
   onStreamEnded,
@@ -775,12 +778,27 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
       setRecordedUrl(null);
     }
 
+    if (scheduledStream) {
+      setTitle(scheduledStream.title || '');
+      setDescription(scheduledStream.description || '');
+      setCategoryId(scheduledStream.categoryId || '');
+      setVisibility(scheduledStream.visibility || 'public');
+      setShowOnHome(scheduledStream.showOnHome !== false);
+      setAllowChat(scheduledStream.allowChat !== false);
+      setAllowLikes(scheduledStream.allowLikes !== false);
+      setAllowReactions(scheduledStream.allowReactions !== false);
+      if (scheduledStream.allowedReactions?.length) {
+        setAllowedReactions([...scheduledStream.allowedReactions]);
+      }
+    }
+
     setLoadingChannels(true);
     fetchLiveChannels()
       .then((data) => {
         setChannels(data.channels || []);
-        if (defaultCategoryId && data.channels.some((c) => c.id === defaultCategoryId)) {
-          setCategoryId(defaultCategoryId);
+        const preferred = scheduledStream?.categoryId || defaultCategoryId;
+        if (preferred && data.channels.some((c) => c.id === preferred)) {
+          setCategoryId(preferred);
         } else if (data.channels.length > 0) {
           setCategoryId((prev) =>
             prev && data.channels.some((c) => c.id === prev) ? prev : data.channels[0].id
@@ -1078,19 +1096,24 @@ export const GoLiveStudioModal: React.FC<GoLiveStudioModalProps> = ({
 
     setStage('starting');
     try {
-      const created = await createLiveStream({
-        title: title.trim(),
-        description: description.trim(),
-        categoryId,
-        visibility,
-        showOnHome,
-        allowChat,
-        allowLikes,
-        allowReactions,
-        allowedReactions,
-        qualityPreset,
-        deviceType: deviceKind,
-      });
+      const created = scheduledStream
+        ? await startScheduledLiveStreamApi(scheduledStream.id, {
+            qualityPreset,
+            deviceType: deviceKind,
+          })
+        : await createLiveStream({
+            title: title.trim(),
+            description: description.trim(),
+            categoryId,
+            visibility,
+            showOnHome,
+            allowChat,
+            allowLikes,
+            allowReactions,
+            allowedReactions,
+            qualityPreset,
+            deviceType: deviceKind,
+          });
 
       activeStreamIdRef.current = created.stream.id;
       broadcasterKeyRef.current = created.broadcasterKey;

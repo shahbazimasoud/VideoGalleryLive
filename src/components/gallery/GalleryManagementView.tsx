@@ -115,6 +115,7 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
   // Modals
   const [uploadOpen, setUploadOpen] = useState(false);
   const [goLiveOpen, setGoLiveOpen] = useState(false);
+  const [scheduledToStart, setScheduledToStart] = useState<import('../../services/liveApi').LiveStreamDto | null>(null);
   const [canGoLiveServer, setCanGoLiveServer] = useState(false);
   const [liveRefreshSignal, setLiveRefreshSignal] = useState(0);
   const [liveActiveCount, setLiveActiveCount] = useState(0);
@@ -216,7 +217,8 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
     window.setTimeout(() => setFeedback((prev) => (prev?.text === text ? null : prev)), 4000);
   }, []);
 
-  const handleOpenGoLive = useCallback(() => {
+  const handleOpenGoLive = useCallback((scheduled?: import('../../services/liveApi').LiveStreamDto) => {
+    setScheduledToStart(scheduled || null);
     setGoLiveOpen(true);
   }, []);
 
@@ -928,7 +930,7 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
             {(permissions?.isSuperAdmin || permissions?.canUploadVideos || canGoLiveServer) && (
               <button
                 type="button"
-                onClick={() => setGoLiveOpen(true)}
+                onClick={() => handleOpenGoLive()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/25 transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Radio className="w-3.5 h-3.5 animate-pulse" />
@@ -2161,7 +2163,11 @@ export const GalleryManagementView: React.FC<GalleryManagementViewProps> = ({
         isRtl={isRtl}
         isEn={isEn}
         defaultCategoryId={activeUploadCategory?.id}
-        onClose={() => setGoLiveOpen(false)}
+        scheduledStream={scheduledToStart}
+        onClose={() => {
+          setGoLiveOpen(false);
+          setScheduledToStart(null);
+        }}
         onStreamStarted={(s) => {
           setLiveRefreshSignal((n) => n + 1);
           showToast(

@@ -31,9 +31,12 @@ import {
   savePodcastCoverFromDataUrl,
 } from './podcastService';
 import {
+  clampReminderLeadMinutes,
   createLiveStream,
+  createScheduledLiveStream,
   deleteLiveStreamRecord,
   deleteStreamChatMessage,
+  dispatchStreamPushNotifications,
   finalizeRecording,
   getIceServersConfig,
   getSafeRecordingPath,
@@ -43,9 +46,13 @@ import {
   LiveStreamKind,
   markLiveStreamPublished,
   PRESET_LIVE_REACTIONS,
+  removeStreamReminder,
+  saveStreamReminder,
+  startScheduledLiveStream,
   toPublicChatMessage,
   toPublicLiveDto,
   updateLiveStreamMeta,
+  validateFutureScheduledIso,
 } from './liveService';
 import { broadcastLobbyDeleted, broadcastLobbyEvent, broadcastRoomEvent, notifyStreamEnded } from './liveWsHub';
 
@@ -170,8 +177,8 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
     };
 
     const rawStatus = String(req.query.status || 'all').toLowerCase();
-    const status: 'live' | 'ended' | 'all' =
-      rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
+    const status: 'scheduled' | 'live' | 'ended' | 'all' =
+      rawStatus === 'scheduled' || rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
     const categoryId = String(req.query.categoryId || '').trim();
 
     const allStreams = listStreams({
@@ -203,6 +210,7 @@ liveRouter.get('/live/manage/streams', async (req: Request, res: Response) => {
 
     const stats = {
       total: scopeBase.length,
+      scheduledCount: scopeBase.filter((s) => s.status === 'scheduled').length,
       liveCount: scopeBase.filter((s) => s.status === 'live').length,
       endedCount: scopeBase.filter((s) => s.status === 'ended').length,
       totalViews: scopeBase.reduce((sum, s) => sum + (Number(s.totalViews) || 0), 0),
@@ -405,8 +413,8 @@ liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
   try {
     const actor = await resolveOptionalActor(req);
     const rawStatus = String(req.query.status || 'all').toLowerCase();
-    const status: 'live' | 'ended' | 'all' =
-      rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
+    const status: 'scheduled' | 'live' | 'ended' | 'all' =
+      rawStatus === 'scheduled' || rawStatus === 'live' || rawStatus === 'ended' ? rawStatus : 'all';
     const kind = parseStreamKindQuery(req.query.kind, 'all');
     const categoryId = String(req.query.categoryId || '').trim();
     const streams = listStreams({
@@ -417,12 +425,14 @@ liveRouter.get('/live/public/streams', async (req: Request, res: Response) => {
       kind,
     });
     const activeCount = streams.filter((s) => s.status === 'live').length;
+    const scheduledCount = streams.filter((s) => s.status === 'scheduled').length;
     const videoActiveCount = streams.filter((s) => s.status === 'live' && s.streamKind !== 'podcast').length;
     const podcastActiveCount = streams.filter((s) => s.status === 'live' && s.streamKind === 'podcast').length;
     return res.json({
       success: true,
       streams,
       activeCount,
+      scheduledCount,
       videoActiveCount,
       podcastActiveCount,
     });
@@ -719,6 +729,55 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, error: 'عنوان پخش زنده الزامی است.' });
     }
 
+    const rawScheduledFor = req.body?.scheduledFor;
+    if (rawScheduledFor !== undefined && rawScheduledFor !== null && String(rawScheduledFor).trim() !== '') {
+      const validScheduledIso = validateFutureScheduledIso(rawScheduledFor);
+      if (!validScheduledIso) {
+        return res.status(400).json({
+          success: false,
+          error: 'زمان انتخاب‌شده باید در آینده (حداقل ۱ دقیقه بعد) باشد.',
+        });
+      }
+      const { dto } = createScheduledLiveStream({
+        streamKind,
+        title,
+        description: typeof req.body?.description === 'string' ? req.body.description : '',
+        categoryId: targetCategory.id,
+        categoryName: targetCategory.name,
+        categoryColor: targetCategory.color || (streamKind === 'podcast' ? 'violet' : 'rose'),
+        visibility: req.body?.visibility === 'internal' ? 'internal' : 'public',
+        showOnHome: req.body?.showOnHome !== false,
+        hostUserId: actor.userId,
+        hostUsername: actor.username,
+        hostFullName: actor.fullName || actor.username,
+        allowChat: req.body?.allowChat !== false,
+        allowLikes: req.body?.allowLikes !== false,
+        allowReactions: req.body?.allowReactions !== false,
+        allowedReactions: Array.isArray(req.body?.allowedReactions) ? req.body.allowedReactions : undefined,
+        qualityPreset: req.body?.qualityPreset,
+        deviceType: req.body?.deviceType,
+        previewImageDataUrl: typeof req.body?.previewImageDataUrl === 'string' ? req.body.previewImageDataUrl : null,
+        scheduledFor: validScheduledIso,
+        reminderLeadMinutes: clampReminderLeadMinutes(req.body?.reminderLeadMinutes),
+      });
+
+      broadcastLobbyEvent('live:scheduled', dto);
+
+      addAuditLog({
+        action: streamKind === 'podcast' ? 'PODCAST_LIVE_SCHEDULED' : 'LIVE_STREAM_SCHEDULED',
+        username: actor.username,
+        ip_address: actor.clientIp,
+        details: `زمان‌بندی پخش زنده ${streamKind === 'podcast' ? 'پادکست ' : ''}«${dto.title}» برای ${validScheduledIso}`,
+        level: 'info',
+      }).catch(() => {});
+
+      return res.status(201).json({
+        success: true,
+        scheduled: true,
+        stream: dto,
+      });
+    }
+
     const { dto, broadcasterKey } = createLiveStream({
       streamKind,
       title,
@@ -763,6 +822,57 @@ liveRouter.post('/live/streams', async (req: Request, res: Response) => {
   }
 });
 
+// Start a previously scheduled broadcast (transitions scheduled -> live & sends Web Push alerts)
+liveRouter.post('/live/streams/:id/start', async (req: Request, res: Response) => {
+  const actor = await requireActor(req, res);
+  if (!actor) return;
+
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (record.status !== 'scheduled') {
+    return res.status(409).json({ success: false, error: 'این پخش زنده در وضعیت زمان‌بندی‌شده نیست.' });
+  }
+  const recKind: LiveStreamKind = record.streamKind === 'podcast' ? 'podcast' : 'video';
+  const { canManageAll } = await resolveKindPermissions(actor, recKind);
+  if (!canManageAll && record.hostUserId !== actor.userId) {
+    return res.status(403).json({ success: false, error: 'فقط میزبان یا مدیر مجاز به شروع این پخش است.' });
+  }
+
+  const started = startScheduledLiveStream(streamId, {
+    qualityPreset: req.body?.qualityPreset,
+    deviceType: req.body?.deviceType,
+    previewImageDataUrl: typeof req.body?.previewImageDataUrl === 'string' ? req.body.previewImageDataUrl : undefined,
+  });
+  if (!started) {
+    return res.status(409).json({ success: false, error: 'امکان شروع این پخش زمان‌بندی‌شده وجود ندارد.' });
+  }
+
+  broadcastRoomEvent(streamId, { type: 'live:updated', stream: started.dto });
+  broadcastLobbyEvent('live:started', started.dto);
+
+  void dispatchStreamPushNotifications(streamId, 'started').catch(() => {});
+
+  addAuditLog({
+    action: recKind === 'podcast' ? 'PODCAST_LIVE_STREAM_STARTED' : 'LIVE_STREAM_STARTED',
+    username: actor.username,
+    ip_address: actor.clientIp,
+    details: `شروع پخش زمان‌بندی‌شده ${recKind === 'podcast' ? 'پادکست ' : ''}«${started.dto.title}»`,
+    level: 'info',
+  }).catch(() => {});
+
+  const iceCfg = getIceServersConfig(req.hostname || String(req.headers.host || ''));
+  return res.json({
+    success: true,
+    stream: started.dto,
+    broadcasterKey: started.broadcasterKey,
+    iceServers: iceCfg.iceServers,
+    useRelayOnly: iceCfg.useRelayOnly,
+  });
+});
+
 // Update stream metadata (title, description, chat/like/reaction/showOnHome toggles)
 liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
   const actor = await requireActor(req, res);
@@ -791,6 +901,9 @@ liveRouter.patch('/live/streams/:id', async (req: Request, res: Response) => {
       req.body?.visibility === 'public' || req.body?.visibility === 'internal'
         ? req.body.visibility
         : undefined,
+    scheduledFor: typeof req.body?.scheduledFor === 'string' ? req.body.scheduledFor : undefined,
+    reminderLeadMinutes:
+      req.body?.reminderLeadMinutes !== undefined ? Number(req.body.reminderLeadMinutes) : undefined,
   });
 
   if (updated) {
@@ -852,6 +965,82 @@ liveRouter.post('/live/public/streams/:id/like', async (req: Request, res: Respo
     broadcastLobbyEvent('live:updated', toPublicLiveDto(record));
   }
   return res.json({ success: true, likesCount: likesCount ?? record.likesCount });
+});
+
+// Simple per-IP rate limiter for public Web Push reminder endpoints
+const remindRateMap = new Map<string, { count: number; resetAt: number }>();
+function checkRemindRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = remindRateMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    remindRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 30) return false;
+  entry.count += 1;
+  return true;
+}
+
+// Subscribe Web Push reminder for a scheduled live broadcast
+liveRouter.post('/live/public/streams/:id/remind', async (req: Request, res: Response) => {
+  const ip = extractClientIp(req);
+  if (!checkRemindRateLimit(ip)) {
+    return res.status(429).json({
+      success: false,
+      error: 'تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید.',
+    });
+  }
+  const actor = await resolveOptionalActor(req);
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  if (record.visibility === 'internal' && !actor) {
+    return res.status(401).json({
+      success: false,
+      error: 'برای یادآوری این پخش داخلی باید وارد شوید.',
+    });
+  }
+  try {
+    const sub = req.body?.subscription || req.body || {};
+    const endpoint = String(sub.endpoint || '').trim();
+    const p256dh = String(sub.keys?.p256dh || sub.p256dh || '').trim();
+    const auth = String(sub.keys?.auth || sub.auth || '').trim();
+    const result = saveStreamReminder(
+      streamId,
+      { endpoint, p256dh, auth },
+      String(req.headers['user-agent'] || '')
+    );
+    broadcastLobbyEvent('live:updated', toPublicLiveDto(record), { omitPreview: true });
+    return res.json({ success: true, reminded: true, remindersCount: result.remindersCount });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || 'خطا در فعال‌سازی یادآور.' });
+  }
+});
+
+// Unsubscribe Web Push reminder for a scheduled live broadcast
+liveRouter.delete('/live/public/streams/:id/remind', async (req: Request, res: Response) => {
+  const ip = extractClientIp(req);
+  if (!checkRemindRateLimit(ip)) {
+    return res.status(429).json({
+      success: false,
+      error: 'تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی صبر کنید.',
+    });
+  }
+  const streamId = String(req.params.id || '').trim();
+  const record = getStreamRecord(streamId);
+  if (!record) {
+    return res.status(404).json({ success: false, error: 'پخش زنده یافت نشد.' });
+  }
+  try {
+    const endpoint = String(req.body?.endpoint || req.query?.endpoint || '').trim();
+    const result = removeStreamReminder(streamId, endpoint);
+    broadcastLobbyEvent('live:updated', toPublicLiveDto(record), { omitPreview: true });
+    return res.json({ success: true, reminded: false, remindersCount: result.remindersCount });
+  } catch (err: any) {
+    return res.status(400).json({ success: false, error: err?.message || 'خطا در لغو یادآور.' });
+  }
 });
 
 // List channels the current actor can broadcast into
