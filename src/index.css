@@ -4217,3 +4217,45 @@ input[type="range"].vg-volume-slider:focus-visible::-moz-range-thumb {
 .theme-light .live-player-ui h3.text-white {
   color: #ffffff !important;
 }
+
+.podcast-stage-ui .text-white .text-slate-900,
+.podcast-stage-ui .text-white .text-slate-900 span,
+.podcast-stage-ui .text-white .text-slate-900 svg,
+.podcast-stage-ui .text-white .text-slate-950,
+.podcast-stage-ui .text-white .text-slate-950 span,
+.podcast-stage-ui .text-white .text-slate-950 svg,
+.live-player-ui .text-white .text-slate-900,
+.live-player-ui .text-white .text-slate-900 span,
+.live-player-ui .text-white .text-slate-900 svg,
+.live-player-ui .text-white .text-slate-950,
+.live-player-ui .text-white .text-slate-950 span,
+.live-player-ui .text-white .text-slate-950 svg,
+.theme-light .podcast-stage-ui .text-white .text-slate-900,
+.theme-light .podcast-stage-ui .text-white .text-slate-900 span,
+.theme-light .podcast-stage-ui .text-white .text-slate-900 svg,
+.theme-light .podcast-stage-ui .text-white .text-slate-950,
+.theme-light .podcast-stage-ui .text-white .text-slate-950 span,
+.theme-light .podcast-stage-ui .text-white .text-slate-950 svg,
+.theme-light .live-player-ui .text-white .text-slate-900,
+.theme-light .live-player-ui .text-white .text-slate-900 span,
+.theme-light .live-player-ui .text-white .text-slate-900 svg,
+.theme-light .live-player-ui .text-white .text-slate-950,
+.theme-light .live-player-ui .text-white .text-slate-950 span,
+.theme-light .live-player-ui .text-white .text-slate-950 svg {
+  color: #0f172a !important;
+}
+
+.podcast-stage-ui .text-white .text-black,
+.podcast-stage-ui .text-white .text-black span,
+.podcast-stage-ui .text-white .text-black svg,
+.live-player-ui .text-white .text-black,
+.live-player-ui .text-white .text-black span,
+.live-player-ui .text-white .text-black svg,
+.theme-light .podcast-stage-ui .text-white .text-black,
+.theme-light .podcast-stage-ui .text-white .text-black span,
+.theme-light .podcast-stage-ui .text-white .text-black svg,
+.theme-light .live-player-ui .text-white .text-black,
+.theme-light .live-player-ui .text-white .text-black span,
+.theme-light .live-player-ui .text-white .text-black svg {
+  color: #000000 !important;
+}

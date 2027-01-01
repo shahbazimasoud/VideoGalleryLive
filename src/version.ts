@@ -10,9 +10,24 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.42.0';
+export const APP_VERSION = '1.42.1';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.42.1',
+    releaseDate: '2027-01-01',
+    type: 'patch',
+    title: 'اصلاح رنگ مشکی متن دکمه «یادآوری کن قبل از شروع» در تم روشن',
+    title_en: 'Fix Black Text Contrast on "Remind me before start" Overlay Button in Light Mode',
+    changes: [
+      'رفع تداخل قانون CSS تم روشن (.live-player-ui و .podcast-stage-ui) که باعث سفید شدن متن داخل دکمه سفید «یادآوری کن قبل از شروع» و دکمه‌های تیره روی پس‌زمینه روشن در اورلی پخش زنده می‌شد',
+      'تضمین نمایش مشکی و خوانای متن و آیکون دکمه «یادآوری کن قبل از شروع» در هر دو تم روشن و تیره',
+    ],
+    changes_en: [
+      'Fixed light-mode CSS specificity in .live-player-ui and .podcast-stage-ui that overrode dark text inside light overlay buttons such as "Remind me before start"',
+      'Ensured crisp black text and icon contrast on the "Remind me before start" button in both light and dark themes',
+    ],
+  },
   {
     version: '1.42.0',
     releaseDate: '2027-01-01',

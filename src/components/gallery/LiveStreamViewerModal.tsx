@@ -2126,7 +2126,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                                     ? isPodcast
                                       ? 'bg-violet-600 hover:bg-violet-500 text-white'
                                       : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-                                    : 'bg-white text-slate-900 hover:bg-slate-100'
+                                    : 'bg-white text-black hover:bg-slate-100'
                                 }`}
                               >
                                 {reminderBusy ? (
