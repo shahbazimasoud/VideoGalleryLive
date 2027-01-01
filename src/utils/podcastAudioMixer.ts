@@ -479,6 +479,15 @@ export class PodcastAudioMixer {
   private micSource: MediaStreamAudioSourceNode | null = null;
 
   private buffers = new Map<string, AudioBuffer>();
+  private remoteInputs = new Map<
+    string,
+    {
+      source: MediaStreamAudioSourceNode;
+      gain: GainNode;
+      userGain: number;
+      muted: boolean;
+    }
+  >();
   private musicSource: AudioBufferSourceNode | null = null;
   private activeMusicId: string | null = null;
   private musicPaused = false;
@@ -609,6 +618,55 @@ export class PodcastAudioMixer {
         this.micSource = src;
       } catch {}
     }
+  }
+
+  public addRemoteStream(id: string, stream: MediaStream, initialGain = 1.0, muted = false): void {
+    if (!this.ctx) this.init();
+    if (!this.ctx || !this.masterGain || !this.monitorGain) return;
+    if (!stream || stream.getAudioTracks().length === 0) return;
+
+    this.removeRemoteStream(id);
+
+    try {
+      const source = this.ctx.createMediaStreamSource(stream);
+      const gain = this.ctx.createGain();
+      gain.gain.value = muted ? 0 : Math.max(0, Math.min(1.5, initialGain));
+      source.connect(gain);
+      gain.connect(this.masterGain);
+      // Host hears guest in headphones/speakers (while host's own mic stays excluded from monitor!)
+      gain.connect(this.monitorGain);
+      this.remoteInputs.set(id, {
+        source,
+        gain,
+        userGain: Math.max(0, Math.min(1.5, initialGain)),
+        muted,
+      });
+    } catch {}
+  }
+
+  public setRemoteGain(id: string, userGain: number): void {
+    const entry = this.remoteInputs.get(id);
+    if (!entry || !this.ctx) return;
+    const clamped = Math.max(0, Math.min(1.5, userGain));
+    entry.userGain = clamped;
+    entry.gain.gain.setTargetAtTime(entry.muted ? 0 : clamped, this.ctx.currentTime, 0.04);
+  }
+
+  public setRemoteMuted(id: string, muted: boolean): void {
+    const entry = this.remoteInputs.get(id);
+    if (!entry || !this.ctx) return;
+    entry.muted = muted;
+    entry.gain.gain.setTargetAtTime(muted ? 0 : entry.userGain, this.ctx.currentTime, 0.03);
+  }
+
+  public removeRemoteStream(id: string): void {
+    const entry = this.remoteInputs.get(id);
+    if (!entry) return;
+    try {
+      entry.source.disconnect();
+      entry.gain.disconnect();
+    } catch {}
+    this.remoteInputs.delete(id);
   }
 
   public updateOptions(partial: Partial<SoundboardMixerOptions>): void {
@@ -958,6 +1016,7 @@ export class PodcastAudioMixer {
       this.stopMusicTimer = null;
     }
     this.stopAll();
+    Array.from(this.remoteInputs.keys()).forEach((id) => this.removeRemoteStream(id));
     if (this.micSource) {
       try {
         this.micSource.disconnect();

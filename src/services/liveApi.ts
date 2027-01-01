@@ -28,6 +28,26 @@ export interface LiveChatMessageDto {
   createdAt: string;
 }
 
+export type CoHostStatus = 'requested' | 'invited' | 'on_air';
+
+export interface CoHostDto {
+  viewerId: string;
+  displayName: string;
+  isAuthenticated: boolean;
+  status: CoHostStatus;
+  mutedByHost: boolean;
+  selfMuted: boolean;
+  requestedAt: number;
+  updatedAt: number;
+}
+
+export interface RoomListenerDto {
+  viewerId: string;
+  displayName: string;
+  isAuthenticated: boolean;
+  joinedAt: number;
+}
+
 export interface LiveStreamDto {
   id: string;
   streamKind?: LiveStreamKind;

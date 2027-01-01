@@ -238,6 +238,54 @@ function broadcastRoomStats(streamId: string): void {
   broadcastLobbyEvent('live:updated', dto, { omitPreview: true });
 }
 
+const MAX_ON_AIR_GUESTS = 4;
+
+function serializeCoHosts(room: ActiveRoomRuntime) {
+  return Array.from(room.cohosts.values()).map((c) => ({
+    viewerId: c.viewerId,
+    displayName: c.displayName,
+    isAuthenticated: c.isAuthenticated,
+    status: c.status,
+    mutedByHost: c.mutedByHost,
+    selfMuted: c.selfMuted,
+    requestedAt: c.requestedAt,
+    updatedAt: c.updatedAt,
+  }));
+}
+
+function serializeRoomListeners(room: ActiveRoomRuntime) {
+  return Array.from(room.viewers.values()).map((v) => ({
+    viewerId: v.viewerId,
+    displayName: v.displayName,
+    isAuthenticated: v.isAuthenticated,
+    joinedAt: v.joinedAt,
+  }));
+}
+
+function countOnAirGuests(room: ActiveRoomRuntime): number {
+  let count = 0;
+  for (const c of room.cohosts.values()) {
+    if (c.status === 'on_air') count++;
+  }
+  return count;
+}
+
+function broadcastCoHostsState(streamId: string, room: ActiveRoomRuntime): void {
+  const cohosts = serializeCoHosts(room);
+  broadcastRoomEvent(streamId, {
+    type: 'cohosts:state',
+    streamId,
+    cohosts,
+  });
+  if (room.broadcasterWs && room.broadcasterWs.readyState === WebSocket.OPEN) {
+    safeSend(room.broadcasterWs, {
+      type: 'listeners:state',
+      streamId,
+      listeners: serializeRoomListeners(room),
+    });
+  }
+}
+
 export function notifyStreamEnded(streamId: string): void {
   finalizeRecording(streamId);
   const dto = endLiveStream(streamId);
@@ -252,6 +300,7 @@ export function notifyStreamEnded(streamId: string): void {
     room.latestLiveFrameBuffer = null;
     resetRoomLiveBuffers(room);
     room.viewers.clear();
+    room.cohosts.clear();
   }
 }
 
@@ -302,6 +351,7 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
       broadcastRoomStats(streamId);
     } else if (ws.role === 'viewer' && ws.viewerId) {
       const existed = room.viewers.delete(ws.viewerId);
+      const hadCoHost = room.cohosts.delete(ws.viewerId);
       if (existed) {
         if (room.broadcasterWs) {
           safeSend(room.broadcasterWs, {
@@ -312,6 +362,9 @@ function detachSocketFromRoom(ws: ExtendedWs): void {
           notifyRelayDemand(room);
         }
         broadcastRoomStats(streamId);
+      }
+      if (existed || hadCoHost) {
+        broadcastCoHostsState(streamId, room);
       }
     }
   }
@@ -514,6 +567,8 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           type: 'broadcaster:joined',
           stream: dto,
           viewerIds: Array.from(room.viewers.keys()),
+          listeners: serializeRoomListeners(room),
+          cohosts: serializeCoHosts(room),
           // Broadcaster studio is authenticated host: receives comments including IP
           chatMessages: record.chatMessages.slice(-100),
           relayActive: countRelaySubscribers(room) > 0,
@@ -731,6 +786,7 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
           viewerId,
           viewerIp: ws.clientIp || '127.0.0.1',
           stream: dto,
+          cohosts: serializeCoHosts(room),
           // Never expose commenter IP addresses to public viewers
           chatMessages: record.chatMessages.slice(-100).map(toPublicChatMessage),
         });
@@ -741,6 +797,11 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
             streamId,
             viewerId,
             displayName,
+          });
+          safeSend(room.broadcasterWs, {
+            type: 'listeners:state',
+            streamId,
+            listeners: serializeRoomListeners(room),
           });
         }
         broadcastRoomStats(streamId);
@@ -932,6 +993,247 @@ export function attachLiveWebSocketServer(server: http.Server): WebSocketServer 
         } else if (ws.role === 'viewer' && ws.viewerId && room.broadcasterWs) {
           safeSend(room.broadcasterWs, {
             type: 'webrtc:ice',
+            streamId: ws.streamId,
+            viewerId: ws.viewerId,
+            candidate: msg.candidate,
+          });
+        }
+        return;
+      }
+
+      // ---- Podcast Co-Host / Guest Mic Signaling (Server-Authoritative) ----
+      if (type === 'guest:request') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const record = getStreamRecord(ws.streamId);
+        const room = getRoom(ws.streamId);
+        if (!record || !room || record.status !== 'live' || record.streamKind !== 'podcast') return;
+        const viewer = room.viewers.get(ws.viewerId);
+        if (!viewer) return;
+        const now = Date.now();
+        const existing = room.cohosts.get(ws.viewerId);
+        if (existing) {
+          if (existing.status === 'on_air' || existing.status === 'invited') return;
+          if (now - existing.lastActionAt < 2500) return;
+        }
+        room.cohosts.set(ws.viewerId, {
+          viewerId: ws.viewerId,
+          userId: viewer.userId,
+          displayName: viewer.displayName,
+          isAuthenticated: viewer.isAuthenticated,
+          status: 'requested',
+          mutedByHost: false,
+          selfMuted: false,
+          requestedAt: now,
+          updatedAt: now,
+          lastActionAt: now,
+        });
+        broadcastCoHostsState(ws.streamId, room);
+        return;
+      }
+
+      if (type === 'guest:cancel' || type === 'guest:decline_invite' || type === 'guest:leave') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        if (!room) return;
+        const deleted = room.cohosts.delete(ws.viewerId);
+        if (deleted) {
+          broadcastCoHostsState(ws.streamId, room);
+        }
+        return;
+      }
+
+      if (type === 'guest:accept_invite') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const record = getStreamRecord(ws.streamId);
+        const room = getRoom(ws.streamId);
+        if (!record || !room || record.status !== 'live' || record.streamKind !== 'podcast') return;
+        const entry = room.cohosts.get(ws.viewerId);
+        if (!entry || entry.status !== 'invited') return;
+        if (countOnAirGuests(room) >= MAX_ON_AIR_GUESTS) {
+          safeSend(ws, { type: 'guest:error', message: 'ظرفیت مهمانان هم‌زمان پر است.' });
+          return;
+        }
+        entry.status = 'on_air';
+        entry.mutedByHost = false;
+        entry.selfMuted = false;
+        entry.updatedAt = Date.now();
+        safeSend(ws, { type: 'guest:approved', streamId: ws.streamId });
+        broadcastCoHostsState(ws.streamId, room);
+        return;
+      }
+
+      if (type === 'guest:self_mute') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const entry = room?.cohosts.get(ws.viewerId);
+        if (!room || !entry || entry.status !== 'on_air') return;
+        entry.selfMuted = Boolean(msg?.muted);
+        entry.updatedAt = Date.now();
+        broadcastCoHostsState(ws.streamId, room);
+        return;
+      }
+
+      if (type === 'host:guest_approve') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const record = getStreamRecord(ws.streamId);
+        const room = getRoom(ws.streamId);
+        if (!record || !room || room.broadcasterWs !== ws || record.streamKind !== 'podcast' || record.status !== 'live') return;
+        const targetViewerId = String(msg?.targetViewerId || '').trim();
+        const viewer = room.viewers.get(targetViewerId);
+        if (!viewer) return;
+        const existing = room.cohosts.get(targetViewerId);
+        if (existing?.status !== 'on_air' && countOnAirGuests(room) >= MAX_ON_AIR_GUESTS) {
+          safeSend(ws, { type: 'error', message: 'حداکثر ۴ مهمان هم‌زمان مجاز است.' });
+          return;
+        }
+        const now = Date.now();
+        room.cohosts.set(targetViewerId, {
+          viewerId: targetViewerId,
+          userId: viewer.userId,
+          displayName: viewer.displayName,
+          isAuthenticated: viewer.isAuthenticated,
+          status: 'on_air',
+          mutedByHost: false,
+          selfMuted: false,
+          requestedAt: existing?.requestedAt || now,
+          updatedAt: now,
+          lastActionAt: now,
+        });
+        safeSend(viewer.ws, { type: 'guest:approved', streamId: ws.streamId });
+        broadcastCoHostsState(ws.streamId, room);
+        return;
+      }
+
+      if (type === 'host:guest_decline') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const targetViewerId = String(msg?.targetViewerId || '').trim();
+        const viewer = room.viewers.get(targetViewerId);
+        if (room.cohosts.delete(targetViewerId)) {
+          if (viewer) safeSend(viewer.ws, { type: 'guest:declined', streamId: ws.streamId });
+          broadcastCoHostsState(ws.streamId, room);
+        }
+        return;
+      }
+
+      if (type === 'host:guest_invite') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const record = getStreamRecord(ws.streamId);
+        const room = getRoom(ws.streamId);
+        if (!record || !room || room.broadcasterWs !== ws || record.streamKind !== 'podcast' || record.status !== 'live') return;
+        const targetViewerId = String(msg?.targetViewerId || '').trim();
+        const viewer = room.viewers.get(targetViewerId);
+        if (!viewer) return;
+        const existing = room.cohosts.get(targetViewerId);
+        if (existing?.status === 'on_air') return;
+        if (countOnAirGuests(room) >= MAX_ON_AIR_GUESTS) {
+          safeSend(ws, { type: 'error', message: 'حداکثر ۴ مهمان هم‌زمان مجاز است.' });
+          return;
+        }
+        const now = Date.now();
+        room.cohosts.set(targetViewerId, {
+          viewerId: targetViewerId,
+          userId: viewer.userId,
+          displayName: viewer.displayName,
+          isAuthenticated: viewer.isAuthenticated,
+          status: 'invited',
+          mutedByHost: false,
+          selfMuted: false,
+          requestedAt: now,
+          updatedAt: now,
+          lastActionAt: now,
+        });
+        safeSend(viewer.ws, { type: 'guest:invited', streamId: ws.streamId, hostName: record.hostFullName });
+        broadcastCoHostsState(ws.streamId, room);
+        return;
+      }
+
+      if (type === 'host:guest_mute') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const targetViewerId = String(msg?.targetViewerId || '').trim();
+        const entry = room.cohosts.get(targetViewerId);
+        if (!entry || entry.status !== 'on_air') return;
+        entry.mutedByHost = Boolean(msg?.muted);
+        entry.updatedAt = Date.now();
+        const viewer = room.viewers.get(targetViewerId);
+        if (viewer) {
+          safeSend(viewer.ws, {
+            type: 'guest:host_mute',
+            streamId: ws.streamId,
+            muted: entry.mutedByHost,
+          });
+        }
+        broadcastCoHostsState(ws.streamId, room);
+        return;
+      }
+
+      if (type === 'host:guest_remove') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws) return;
+        const targetViewerId = String(msg?.targetViewerId || '').trim();
+        const viewer = room.viewers.get(targetViewerId);
+        if (room.cohosts.delete(targetViewerId)) {
+          if (viewer) safeSend(viewer.ws, { type: 'guest:removed', streamId: ws.streamId });
+          broadcastCoHostsState(ws.streamId, room);
+        }
+        return;
+      }
+
+      // Dedicated Guest -> Host WebRTC Audio Signaling (strictly restricted to on-air guests)
+      if (type === 'guest:webrtc:offer') {
+        if (ws.role !== 'viewer' || !ws.streamId || !ws.viewerId) return;
+        const room = getRoom(ws.streamId);
+        const entry = room?.cohosts.get(ws.viewerId);
+        if (!room || !room.broadcasterWs || !entry || entry.status !== 'on_air' || !msg?.sdp) return;
+        safeSend(room.broadcasterWs, {
+          type: 'guest:webrtc:offer',
+          streamId: ws.streamId,
+          viewerId: ws.viewerId,
+          displayName: entry.displayName,
+          sdp: msg.sdp,
+        });
+        return;
+      }
+
+      if (type === 'guest:webrtc:answer') {
+        if (ws.role !== 'broadcaster' || !ws.streamId) return;
+        const room = getRoom(ws.streamId);
+        if (!room || room.broadcasterWs !== ws || !msg?.sdp) return;
+        const targetViewerId = String(msg?.targetViewerId || '').trim();
+        const entry = room.cohosts.get(targetViewerId);
+        const viewer = room.viewers.get(targetViewerId);
+        if (!entry || entry.status !== 'on_air' || !viewer) return;
+        safeSend(viewer.ws, {
+          type: 'guest:webrtc:answer',
+          streamId: ws.streamId,
+          sdp: msg.sdp,
+        });
+        return;
+      }
+
+      if (type === 'guest:webrtc:ice') {
+        if (!ws.streamId || !msg?.candidate) return;
+        const room = getRoom(ws.streamId);
+        if (!room) return;
+        if (ws.role === 'broadcaster' && room.broadcasterWs === ws) {
+          const targetViewerId = String(msg?.targetViewerId || '').trim();
+          const entry = room.cohosts.get(targetViewerId);
+          const viewer = room.viewers.get(targetViewerId);
+          if (!entry || entry.status !== 'on_air' || !viewer) return;
+          safeSend(viewer.ws, {
+            type: 'guest:webrtc:ice',
+            streamId: ws.streamId,
+            candidate: msg.candidate,
+          });
+        } else if (ws.role === 'viewer' && ws.viewerId && room.broadcasterWs) {
+          const entry = room.cohosts.get(ws.viewerId);
+          if (!entry || entry.status !== 'on_air') return;
+          safeSend(room.broadcasterWs, {
+            type: 'guest:webrtc:ice',
             streamId: ws.streamId,
             viewerId: ws.viewerId,
             candidate: msg.candidate,

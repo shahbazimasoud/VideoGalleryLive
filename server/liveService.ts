@@ -116,6 +116,21 @@ export interface ViewerSession {
   needsFallback?: boolean;
 }
 
+export type CoHostStatus = 'requested' | 'invited' | 'on_air';
+
+export interface CoHostEntry {
+  viewerId: string;
+  userId: string | null;
+  displayName: string;
+  isAuthenticated: boolean;
+  status: CoHostStatus;
+  mutedByHost: boolean;
+  selfMuted: boolean;
+  requestedAt: number;
+  updatedAt: number;
+  lastActionAt: number;
+}
+
 export interface ActiveRoomRuntime {
   streamId: string;
   broadcasterWs: WebSocket | null;
@@ -140,6 +155,7 @@ export interface ActiveRoomRuntime {
   liveTail: Buffer;
   viewers: Map<string, ViewerSession>;
   seenViewerIds: Set<string>;
+  cohosts: Map<string, CoHostEntry>;
 }
 
 const WEBM_CLUSTER_ID = Buffer.from([0x1f, 0x43, 0xb6, 0x75]);
@@ -574,6 +590,7 @@ export function getOrCreateRoom(streamId: string): ActiveRoomRuntime {
       liveTail: Buffer.alloc(0),
       viewers: new Map(),
       seenViewerIds: new Set(),
+      cohosts: new Map(),
     };
     roomsMap.set(streamId, room);
   }

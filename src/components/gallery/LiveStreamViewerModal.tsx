@@ -23,10 +23,15 @@ import {
   Globe,
   Headphones,
   Mic,
+  MicOff,
+  Hand,
+  UserMinus,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   buildLiveReplayUrl,
   buildLiveShareUrl,
+  CoHostDto,
   DEFAULT_LIVE_REACTIONS,
   fetchLiveStreamDetail,
   formatLiveDuration,
@@ -170,6 +175,16 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const [elapsedSeconds, setElapsedSeconds] = useState(initialStream?.durationSeconds || 0);
   const [viewerIp, setViewerIp] = useState('');
 
+  // Podcast Co-Host / Guest Mic state
+  const [cohosts, setCohosts] = useState<CoHostDto[]>([]);
+  const [myViewerId, setMyViewerId] = useState<string>(() => getOrCreateViewerId());
+  const [guestBusy, setGuestBusy] = useState(false);
+  const [guestError, setGuestError] = useState<string | null>(null);
+  const [guestNotice, setGuestNotice] = useState<string | null>(null);
+  const [guestSelfMuted, setGuestSelfMuted] = useState(false);
+  const [hostMutedNotice, setHostMutedNotice] = useState(false);
+  const [invitedByHostName, setInvitedByHostName] = useState<string | null>(null);
+
   const webrtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const mseVideoRef = useRef<HTMLVideoElement | null>(null);
   const replayVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -186,7 +201,14 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const hasLiveFrameRef = useRef(Boolean(initialStream?.previewImageDataUrl));
   const streamEndedRef = useRef(initialStream?.status === 'ended');
   const chatListRef = useRef<HTMLDivElement | null>(null);
-  const viewerIdRef = useRef<string>(getOrCreateViewerId());
+  const viewerIdRef = useRef<string>(myViewerId);
+  const guestMicStreamRef = useRef<MediaStream | null>(null);
+  const guestPcRef = useRef<RTCPeerConnection | null>(null);
+  const guestPendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const guestSelfMutedRef = useRef(false);
+  guestSelfMutedRef.current = guestSelfMuted;
+  const hostMutedRef = useRef(false);
+  hostMutedRef.current = hostMutedNotice;
   const transportRef = useRef<PlaybackTransport>('connecting');
   const relaySubscribedRef = useRef(false);
   const fallbackTimerRef = useRef<number | null>(null);
@@ -589,6 +611,122 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     }
   }, []);
 
+  const teardownGuestAudio = useCallback(() => {
+    if (guestPcRef.current) {
+      try {
+        guestPcRef.current.onicecandidate = null;
+        guestPcRef.current.onconnectionstatechange = null;
+        guestPcRef.current.close();
+      } catch {}
+      guestPcRef.current = null;
+    }
+    guestPendingIceRef.current = [];
+    if (guestMicStreamRef.current) {
+      guestMicStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
+      guestMicStreamRef.current = null;
+    }
+    setGuestSelfMuted(false);
+    setHostMutedNotice(false);
+    setGuestBusy(false);
+    setInvitedByHostName(null);
+  }, []);
+
+  const startGuestWebRtc = useCallback(async () => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    setGuestBusy(true);
+    setGuestError(null);
+    setGuestNotice(null);
+    setInvitedByHostName(null);
+
+    teardownGuestAudio();
+    try {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error(
+          isEn
+            ? 'Microphone access requires HTTPS or a supported browser.'
+            : 'دسترسی به میکروفون نیازمند HTTPS یا مرورگر سازگار است.'
+        );
+      }
+      const ms = await navigator.mediaDevices.getUserMedia({
+        video: false,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      guestMicStreamRef.current = ms;
+      const servers =
+        iceServersRef.current && iceServersRef.current.length > 0
+          ? iceServersRef.current
+          : [{ urls: 'stun:stun.l.google.com:19302' }];
+      const pc = new RTCPeerConnection({ iceServers: servers });
+      guestPcRef.current = pc;
+
+      ms.getAudioTracks().forEach((track) => {
+        track.enabled = true;
+        pc.addTrack(track, ms);
+      });
+
+      pc.onicecandidate = (ev) => {
+        const sock = wsRef.current;
+        if (ev.candidate && sock && sock.readyState === WebSocket.OPEN) {
+          try {
+            sock.send(
+              JSON.stringify({
+                type: 'guest:webrtc:ice',
+                streamId,
+                candidate: ev.candidate.toJSON(),
+              })
+            );
+          } catch {}
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+          teardownGuestAudio();
+          setGuestError(
+            isEn
+              ? 'Guest audio connection was lost.'
+              : 'اتصال صوتی مهمان قطع شد.'
+          );
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'guest:webrtc:offer',
+            streamId,
+            sdp: offer,
+          })
+        );
+      }
+      setGuestBusy(false);
+    } catch (err: any) {
+      teardownGuestAudio();
+      try {
+        wsRef.current?.send(JSON.stringify({ type: 'guest:leave', streamId }));
+      } catch {}
+      setGuestError(
+        err?.name === 'NotAllowedError'
+          ? isEn
+            ? 'Microphone permission denied. Please allow access to join on air.'
+            : 'مجوز میکروفون داده نشد. برای صحبت کردن روی خط، دسترسی میکروفون را فعال کنید.'
+          : err?.message ||
+            (isEn ? 'Could not start guest microphone.' : 'راه‌اندازی میکروفون مهمان ناموفق بود.')
+      );
+    }
+  }, [isEn, streamId, teardownGuestAudio]);
+
   const setupPeerConnection = useCallback(() => {
     closePc();
     const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
@@ -802,6 +940,13 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           setViewerCount(msg.stream.viewerCount);
           setLikesCount(msg.stream.likesCount);
           setBroadcasterOnline(msg.stream.broadcasterOnline);
+          if (typeof msg.viewerId === 'string' && msg.viewerId.trim()) {
+            viewerIdRef.current = msg.viewerId.trim();
+            setMyViewerId(msg.viewerId.trim());
+          }
+          if (Array.isArray(msg.cohosts)) {
+            setCohosts(msg.cohosts);
+          }
           if (msg.stream.previewImageDataUrl && !hasLiveFrameRef.current) {
             void drawFrameToCanvas(msg.stream.previewImageDataUrl);
           }
@@ -811,6 +956,107 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           if (typeof msg.viewerIp === 'string' && msg.viewerIp.trim()) {
             setViewerIp(msg.viewerIp.trim());
           }
+          return;
+        }
+        if (msg.type === 'cohosts:state' && Array.isArray(msg.cohosts)) {
+          const list: CoHostDto[] = msg.cohosts;
+          setCohosts(list);
+          const mine = list.find((c) => c.viewerId === viewerIdRef.current);
+          if (!mine || mine.status !== 'on_air') {
+            if (guestPcRef.current || guestMicStreamRef.current) {
+              teardownGuestAudio();
+            }
+          }
+          if (!mine || mine.status !== 'invited') {
+            setInvitedByHostName(null);
+          }
+          if (mine && mine.status === 'on_air') {
+            const mutedByHost = Boolean(mine.mutedByHost);
+            setHostMutedNotice(mutedByHost);
+            if (guestMicStreamRef.current) {
+              guestMicStreamRef.current.getAudioTracks().forEach((t) => {
+                t.enabled = !mutedByHost && !guestSelfMutedRef.current;
+              });
+            }
+          }
+          return;
+        }
+        if (msg.type === 'guest:invited') {
+          setGuestError(null);
+          setGuestNotice(null);
+          setInvitedByHostName(
+            typeof msg.hostName === 'string' && msg.hostName.trim()
+              ? msg.hostName.trim()
+              : isEn ? 'the host' : 'میزبان'
+          );
+          return;
+        }
+        if (msg.type === 'guest:approved') {
+          void startGuestWebRtc();
+          return;
+        }
+        if (msg.type === 'guest:webrtc:answer' && msg.sdp) {
+          const pc = guestPcRef.current;
+          if (pc) {
+            try {
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+              const queued = guestPendingIceRef.current.splice(0, guestPendingIceRef.current.length);
+              for (const cand of queued) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(cand));
+                } catch {}
+              }
+            } catch {}
+          }
+          return;
+        }
+        if (msg.type === 'guest:webrtc:ice' && msg.candidate) {
+          const pc = guestPcRef.current;
+          if (pc && pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+            } catch {}
+          } else if (guestPendingIceRef.current.length < 40) {
+            guestPendingIceRef.current.push(msg.candidate);
+          }
+          return;
+        }
+        if (msg.type === 'guest:host_mute') {
+          const mutedByHost = Boolean(msg.muted);
+          setHostMutedNotice(mutedByHost);
+          if (guestMicStreamRef.current) {
+            guestMicStreamRef.current.getAudioTracks().forEach((t) => {
+              t.enabled = !mutedByHost && !guestSelfMutedRef.current;
+            });
+          }
+          setGuestNotice(
+            mutedByHost
+              ? isEn
+                ? 'Your microphone was muted by the host.'
+                : 'میکروفون شما توسط میزبان قطع شد.'
+              : isEn
+              ? 'Your microphone was unmuted by the host.'
+              : 'میکروفون شما توسط میزبان وصل شد.'
+          );
+          return;
+        }
+        if (msg.type === 'guest:declined') {
+          teardownGuestAudio();
+          setGuestNotice(
+            isEn ? 'Your request to speak was declined.' : 'درخواست شما برای صحبت توسط میزبان پذیرفته نشد.'
+          );
+          return;
+        }
+        if (msg.type === 'guest:removed') {
+          teardownGuestAudio();
+          setGuestNotice(
+            isEn ? 'You were removed from the stage by the host.' : 'شما توسط میزبان از روی خط برداشته شدید.'
+          );
+          return;
+        }
+        if (msg.type === 'guest:error' && msg.message) {
+          teardownGuestAudio();
+          setGuestError(String(msg.message));
           return;
         }
         if (msg.type === 'broadcaster:ready') {
@@ -945,6 +1191,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
           streamEndedRef.current = true;
           setStream(msg.stream);
           setBroadcasterOnline(false);
+          setCohosts([]);
+          teardownGuestAudio();
           closePc();
           teardownMse();
           setActiveTransport('connecting');
@@ -1027,6 +1275,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
         fallbackTimerRef.current = null;
       }
       closePc();
+      teardownGuestAudio();
       teardownMse();
       if (wsRef.current) {
         const ws = wsRef.current;
@@ -1326,6 +1575,59 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     } catch {}
   };
 
+  const handleSendGuestWs = (payload: Record<string, any>) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setGuestError(
+        isEn ? 'Not connected to the live room.' : 'اتصال به اتاق پخش زنده برقرار نیست.'
+      );
+      return;
+    }
+    try {
+      ws.send(JSON.stringify({ ...payload, streamId }));
+    } catch {}
+  };
+
+  const handleRequestGuestMic = () => {
+    setGuestError(null);
+    setGuestNotice(null);
+    handleSendGuestWs({ type: 'guest:request' });
+  };
+
+  const handleCancelGuestRequest = () => {
+    setGuestError(null);
+    handleSendGuestWs({ type: 'guest:cancel' });
+  };
+
+  const handleAcceptInvite = () => {
+    setGuestError(null);
+    setGuestNotice(null);
+    setGuestBusy(true);
+    handleSendGuestWs({ type: 'guest:accept_invite' });
+  };
+
+  const handleDeclineInvite = () => {
+    setInvitedByHostName(null);
+    handleSendGuestWs({ type: 'guest:decline_invite' });
+  };
+
+  const handleToggleGuestSelfMute = () => {
+    if (hostMutedNotice) return;
+    const next = !guestSelfMuted;
+    setGuestSelfMuted(next);
+    if (guestMicStreamRef.current) {
+      guestMicStreamRef.current.getAudioTracks().forEach((t) => {
+        t.enabled = !next && !hostMutedRef.current;
+      });
+    }
+    handleSendGuestWs({ type: 'guest:self_mute', muted: next });
+  };
+
+  const handleLeaveGuestStage = () => {
+    teardownGuestAudio();
+    handleSendGuestWs({ type: 'guest:leave' });
+  };
+
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     const text = chatInput.trim();
@@ -1371,6 +1673,8 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
   const replayUrl = isEndedWithReplay && stream ? buildLiveReplayUrl(stream.id) : '';
   const replayDownloadUrl = isEndedWithReplay && stream ? buildLiveReplayUrl(stream.id, true) : '';
   const inAnyFullscreen = isFullscreen || pseudoFullscreen;
+  const onAirGuests = cohosts.filter((c) => c.status === 'on_air');
+  const myCoHostEntry = cohosts.find((c) => c.viewerId === myViewerId) || null;
 
   const isShowingLiveFeed =
     stream?.status === 'live' &&
@@ -1621,6 +1925,38 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                             {stream.hostFullName} · {stream.categoryName}
                           </p>
                         </div>
+                        {/* On-Air Speakers bar */}
+                        {onAirGuests.length > 0 && (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1 max-w-lg">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-500/30 border border-violet-300/35 text-[11px] font-bold text-white backdrop-blur-sm">
+                              <Mic className="w-3 h-3 text-violet-200" />
+                              <span>{stream.hostFullName}</span>
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-violet-600/90">
+                                {isEn ? 'Host' : 'میزبان'}
+                              </span>
+                            </span>
+                            {onAirGuests.map((g) => {
+                              const gMuted = g.mutedByHost || g.selfMuted;
+                              return (
+                                <span
+                                  key={g.viewerId}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-semibold backdrop-blur-sm ${
+                                    gMuted
+                                      ? 'bg-black/45 border-white/15 text-zinc-300'
+                                      : 'bg-emerald-500/25 border-emerald-300/40 text-white'
+                                  }`}
+                                >
+                                  {gMuted ? (
+                                    <MicOff className="w-3 h-3 text-rose-300" />
+                                  ) : (
+                                    <Mic className="w-3 h-3 text-emerald-300" />
+                                  )}
+                                  <span className="truncate max-w-[120px]">{g.displayName}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1822,6 +2158,168 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Podcast Guest Mic / Co-Host Control Bar (only for live podcast streams) */}
+                {isPodcast && stream.status === 'live' && (
+                  <div
+                    className={`p-3 rounded-2xl border space-y-2 ${
+                      myCoHostEntry?.status === 'invited' || invitedByHostName
+                        ? isLightMode
+                          ? 'bg-amber-50 border-amber-300 text-slate-900'
+                          : 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+                        : myCoHostEntry?.status === 'on_air'
+                        ? isLightMode
+                          ? 'bg-emerald-50 border-emerald-300 text-slate-900'
+                          : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-50'
+                        : cardBg
+                    }`}
+                  >
+                    {guestError && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 text-[11px] font-medium">
+                        {guestError}
+                      </div>
+                    )}
+                    {guestNotice && !guestError && (
+                      <div className="px-2.5 py-1.5 rounded-lg bg-violet-500/15 border border-violet-500/30 text-violet-400 text-[11px] font-medium">
+                        {guestNotice}
+                      </div>
+                    )}
+
+                    {myCoHostEntry?.status === 'invited' || invitedByHostName ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold">
+                          <Mic className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
+                          <span>
+                            {isEn
+                              ? `You were invited to join on air by ${invitedByHostName || stream.hostFullName}`
+                              : `${invitedByHostName || stream.hostFullName} شما را به صحبت روی خط زنده دعوت کرده است`}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={guestBusy}
+                            onClick={handleAcceptInvite}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            {guestBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Mic className="w-3.5 h-3.5" />
+                            )}
+                            <span>{isEn ? 'Accept & Join Mic' : 'پذیرش و ورود به میکروفون'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleDeclineInvite}
+                            className="px-3 py-1.5 rounded-full bg-rose-600/15 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/30 text-[11px] font-bold cursor-pointer"
+                          >
+                            {isEn ? 'Decline' : 'رد کردن'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : myCoHostEntry?.status === 'on_air' ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-bold">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                            <span>{isEn ? 'ON AIR' : 'روی خط زنده'}</span>
+                          </span>
+                          <span>
+                            {hostMutedNotice
+                              ? isEn
+                                ? 'Muted by host'
+                                : 'قطع‌شده توسط میزبان'
+                              : guestSelfMuted
+                              ? isEn
+                                ? 'Your mic is muted'
+                                : 'میکروفون شما بی‌صداست'
+                              : isEn
+                              ? 'Your voice is live'
+                              : 'صدای شما روی آنتن است'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={hostMutedNotice}
+                            onClick={handleToggleGuestSelfMute}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                              hostMutedNotice || guestSelfMuted
+                                ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                                : 'bg-white/15 hover:bg-white/25 border border-current/20'
+                            }`}
+                          >
+                            {hostMutedNotice || guestSelfMuted ? (
+                              <MicOff className="w-3.5 h-3.5" />
+                            ) : (
+                              <Mic className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {hostMutedNotice
+                                ? isEn ? 'Host Muted' : 'قطع توسط میزبان'
+                                : guestSelfMuted
+                                ? isEn ? 'Unmute Mic' : 'وصل میکروفون'
+                                : isEn ? 'Mute Mic' : 'بی‌صدا کردن'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleLeaveGuestStage}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-600/15 hover:bg-rose-600 text-rose-500 hover:text-white border border-rose-500/30 text-[11px] font-bold cursor-pointer"
+                          >
+                            <UserMinus className="w-3.5 h-3.5" />
+                            <span>{isEn ? 'Leave Stage' : 'خروج از خط'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : myCoHostEntry?.status === 'requested' ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs font-semibold">
+                          <Hand className="w-4 h-4 text-amber-500 animate-pulse shrink-0" />
+                          <span>
+                            {isEn
+                              ? 'Request sent — waiting for host approval...'
+                              : 'درخواست صحبت ارسال شد — در انتظار تایید میزبان...'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCancelGuestRequest}
+                          className={`px-3 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer ${panelBg}`}
+                        >
+                          {isEn ? 'Cancel Request' : 'لغو درخواست'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Mic className="w-4 h-4 text-violet-500 shrink-0" />
+                          <span className="text-xs font-semibold truncate">
+                            {isEn
+                              ? 'Want to join the conversation?'
+                              : 'می‌خواهید روی خط زنده صحبت کنید؟'}
+                          </span>
+                          {isAuthenticated && (
+                            <span className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-bold">
+                              <ShieldCheck className="w-3 h-3" />
+                              <span>{isEn ? 'Verified' : 'کاربر مجاز'}</span>
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!broadcasterOnline || guestBusy}
+                          onClick={handleRequestGuestMic}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <Hand className="w-3.5 h-3.5" />
+                          <span>{isEn ? 'Request Mic' : 'درخواست میکروفون'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Live Emoji Reactions Bar below player */}
                 {stream.status === 'live' && stream.allowReactions !== false && (

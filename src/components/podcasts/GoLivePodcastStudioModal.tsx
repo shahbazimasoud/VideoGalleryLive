@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   buildLiveShareUrl,
+  CoHostDto,
   createLiveStream,
   DEFAULT_LIVE_REACTIONS,
   detectDeviceKind,
@@ -46,6 +47,7 @@ import {
   LiveStreamVisibility,
   MediaDeviceOption,
   publishLiveStreamApi,
+  RoomListenerDto,
   updateLiveStreamApi,
   WS_BIN_RECORD_CHUNK,
 } from '../../services/liveApi';
@@ -56,6 +58,7 @@ import {
   PodcastAudioReplayPlayer,
 } from './PodcastAudioVisuals';
 import { PodcastSoundboardPanel } from './PodcastSoundboardPanel';
+import { PodcastCoHostsPanel } from './PodcastCoHostsPanel';
 import {
   BUILT_IN_SOUNDBOARD_TRACKS,
   PodcastAudioMixer,
@@ -318,6 +321,11 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   const [uploadingSoundKind, setUploadingSoundKind] = useState<SoundboardTrackKind | null>(null);
   const [soundUploadError, setSoundUploadError] = useState<string | null>(null);
 
+  // Co-Hosts / Guest Mic
+  const [cohosts, setCohosts] = useState<CoHostDto[]>([]);
+  const [roomListeners, setRoomListeners] = useState<RoomListenerDto[]>([]);
+  const [guestGains, setGuestGains] = useState<Record<string, number>>({});
+
   // Refs
   const streamRef = useRef<MediaStream | null>(null);
   const mixerRef = useRef<PodcastAudioMixer | null>(null);
@@ -336,6 +344,14 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
   coverDataUrlRef.current = coverDataUrl;
   const soundboardOptionsRef = useRef<SoundboardMixerOptions>(soundboardOptions);
   soundboardOptionsRef.current = soundboardOptions;
+  const guestPcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const guestPendingIceRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
+  const guestAudioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const guestGainsRef = useRef<Record<string, number>>({});
+  guestGainsRef.current = guestGains;
+  const iceServersRef = useRef<RTCIceServer[]>([{ urls: 'stun:stun.l.google.com:19302' }]);
+  const cohostsRef = useRef<CoHostDto[]>([]);
+  cohostsRef.current = cohosts;
 
   const ensureMixer = useCallback((): PodcastAudioMixer => {
     if (!mixerRef.current) {
@@ -393,7 +409,38 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     }
   }, []);
 
+  const closeGuestPeer = useCallback((viewerId: string) => {
+    const pc = guestPcsRef.current.get(viewerId);
+    if (pc) {
+      try {
+        pc.ontrack = null;
+        pc.onicecandidate = null;
+        pc.onconnectionstatechange = null;
+        pc.close();
+      } catch {}
+      guestPcsRef.current.delete(viewerId);
+    }
+    guestPendingIceRef.current.delete(viewerId);
+    const el = guestAudioElsRef.current.get(viewerId);
+    if (el) {
+      try {
+        el.pause();
+        el.srcObject = null;
+        el.remove();
+      } catch {}
+      guestAudioElsRef.current.delete(viewerId);
+    }
+    mixerRef.current?.removeRemoteStream(viewerId);
+  }, []);
+
+  const closeAllGuestPeers = useCallback(() => {
+    Array.from(guestPcsRef.current.keys()).forEach((id) => closeGuestPeer(id));
+    Array.from(guestAudioElsRef.current.keys()).forEach((id) => closeGuestPeer(id));
+    guestPendingIceRef.current.clear();
+  }, [closeGuestPeer]);
+
   const closeWs = useCallback(() => {
+    closeAllGuestPeers();
     if (wsRef.current) {
       try {
         wsRef.current.onclose = null;
@@ -401,7 +448,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       } catch {}
       wsRef.current = null;
     }
-  }, []);
+  }, [closeAllGuestPeers]);
 
   const attachAudioMeter = useCallback((ms: MediaStream) => {
     stopAudioMeter();
@@ -511,6 +558,10 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
     setPublishingBusy(false);
     setPublishedEpisodeId(null);
     setPublishError(null);
+    setCohosts([]);
+    setRoomListeners([]);
+    setGuestGains({});
+    closeAllGuestPeers();
     recordedChunksRef.current = [];
     setLoadingChannels(true);
 
@@ -776,6 +827,15 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       setPeakViewers(created.stream.peakViewers || 0);
       setLikesCount(created.stream.likesCount || 0);
       setElapsedSeconds(0);
+      setCohosts([]);
+      setRoomListeners([]);
+      setGuestGains({});
+      closeAllGuestPeers();
+      if (Array.isArray(created.iceServers) && created.iceServers.length > 0) {
+        iceServersRef.current = created.iceServers;
+      } else {
+        iceServersRef.current = [{ urls: 'stun:stun.l.google.com:19302' }];
+      }
       recordedChunksRef.current = [];
       onStreamStarted?.(created.stream);
 
@@ -807,6 +867,12 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
           if (Array.isArray(msg.chatMessages)) {
             setChatMessages(msg.chatMessages);
           }
+          if (Array.isArray(msg.cohosts)) {
+            setCohosts(msg.cohosts);
+          }
+          if (Array.isArray(msg.listeners)) {
+            setRoomListeners(msg.listeners);
+          }
           if (coverDataUrlRef.current) {
             try {
               ws.send(JSON.stringify({ type: 'broadcaster:frame', dataUrl: coverDataUrlRef.current }));
@@ -820,6 +886,112 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                 startAudioRecorder(outStream, ws);
               }
             });
+          }
+        } else if (msg.type === 'cohosts:state' && Array.isArray(msg.cohosts)) {
+          const nextList: CoHostDto[] = msg.cohosts;
+          setCohosts(nextList);
+          const onAirIds = new Set(
+            nextList.filter((c) => c.status === 'on_air').map((c) => c.viewerId)
+          );
+          Array.from(guestPcsRef.current.keys()).forEach((id) => {
+            if (!onAirIds.has(id)) closeGuestPeer(id);
+          });
+          nextList.forEach((c) => {
+            if (c.status === 'on_air') {
+              mixerRef.current?.setRemoteMuted(c.viewerId, Boolean(c.mutedByHost || c.selfMuted));
+            }
+          });
+        } else if (msg.type === 'listeners:state' && Array.isArray(msg.listeners)) {
+          setRoomListeners(msg.listeners);
+        } else if (msg.type === 'guest:webrtc:offer' && msg.viewerId && msg.sdp) {
+          const guestViewerId = String(msg.viewerId);
+          void (async () => {
+            try {
+              closeGuestPeer(guestViewerId);
+              const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
+              guestPcsRef.current.set(guestViewerId, pc);
+
+              pc.onicecandidate = (iceEv) => {
+                if (iceEv.candidate && ws.readyState === WebSocket.OPEN) {
+                  try {
+                    ws.send(
+                      JSON.stringify({
+                        type: 'guest:webrtc:ice',
+                        targetViewerId: guestViewerId,
+                        candidate: iceEv.candidate.toJSON(),
+                      })
+                    );
+                  } catch {}
+                }
+              };
+
+              pc.ontrack = (trackEv) => {
+                const remoteStream = trackEv.streams?.[0] || new MediaStream([trackEv.track]);
+                // Keep a muted hidden <audio> sink attached so Chromium always decodes WebRTC audio for Web Audio API
+                try {
+                  let el = guestAudioElsRef.current.get(guestViewerId);
+                  if (!el) {
+                    el = document.createElement('audio');
+                    el.autoplay = true;
+                    el.muted = true;
+                    el.setAttribute('playsinline', 'true');
+                    el.style.display = 'none';
+                    document.body.appendChild(el);
+                    guestAudioElsRef.current.set(guestViewerId, el);
+                  }
+                  el.srcObject = remoteStream;
+                  el.play().catch(() => {});
+                } catch {}
+
+                const entry = cohostsRef.current.find((c) => c.viewerId === guestViewerId);
+                const isMutedNow = Boolean(entry?.mutedByHost || entry?.selfMuted);
+                const gainVal = guestGainsRef.current[guestViewerId] ?? 1.0;
+                const mixer = ensureMixer();
+                void mixer.resume().then(() => {
+                  mixer.addRemoteStream(guestViewerId, remoteStream, gainVal, isMutedNow);
+                });
+              };
+
+              pc.onconnectionstatechange = () => {
+                if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+                  closeGuestPeer(guestViewerId);
+                }
+              };
+
+              await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+              const queued = guestPendingIceRef.current.get(guestViewerId) || [];
+              guestPendingIceRef.current.delete(guestViewerId);
+              for (const cand of queued) {
+                try {
+                  await pc.addIceCandidate(new RTCIceCandidate(cand));
+                } catch {}
+              }
+              const answer = await pc.createAnswer();
+              await pc.setLocalDescription(answer);
+              if (ws.readyState === WebSocket.OPEN) {
+                ws.send(
+                  JSON.stringify({
+                    type: 'guest:webrtc:answer',
+                    targetViewerId: guestViewerId,
+                    sdp: answer,
+                  })
+                );
+              }
+            } catch {
+              closeGuestPeer(guestViewerId);
+            }
+          })();
+        } else if (msg.type === 'guest:webrtc:ice' && msg.viewerId && msg.candidate) {
+          const guestViewerId = String(msg.viewerId);
+          const pc = guestPcsRef.current.get(guestViewerId);
+          if (pc && pc.remoteDescription) {
+            pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+          } else {
+            const list = guestPendingIceRef.current.get(guestViewerId) || [];
+            if (list.length < 40) {
+              list.push(msg.candidate);
+              guestPendingIceRef.current.set(guestViewerId, list);
+            }
           }
         } else if (msg.type === 'live:stats') {
           setViewerCount(Number(msg.viewerCount) || 0);
@@ -930,6 +1102,58 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
       setTogglingMeta(null);
     }
   };
+
+  const handleSendHostWs = useCallback((payload: Record<string, any>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(JSON.stringify(payload));
+      } catch {}
+    }
+  }, []);
+
+  const handleApproveGuest = useCallback(
+    (viewerId: string) => {
+      handleSendHostWs({ type: 'host:guest_approve', targetViewerId: viewerId });
+    },
+    [handleSendHostWs]
+  );
+
+  const handleDeclineGuest = useCallback(
+    (viewerId: string) => {
+      handleSendHostWs({ type: 'host:guest_decline', targetViewerId: viewerId });
+    },
+    [handleSendHostWs]
+  );
+
+  const handleInviteListener = useCallback(
+    (viewerId: string) => {
+      handleSendHostWs({ type: 'host:guest_invite', targetViewerId: viewerId });
+    },
+    [handleSendHostWs]
+  );
+
+  const handleToggleGuestMute = useCallback(
+    (viewerId: string, muted: boolean) => {
+      mixerRef.current?.setRemoteMuted(viewerId, muted);
+      handleSendHostWs({ type: 'host:guest_mute', targetViewerId: viewerId, muted });
+    },
+    [handleSendHostWs]
+  );
+
+  const handleRemoveGuest = useCallback(
+    (viewerId: string) => {
+      closeGuestPeer(viewerId);
+      handleSendHostWs({ type: 'host:guest_remove', targetViewerId: viewerId });
+    },
+    [closeGuestPeer, handleSendHostWs]
+  );
+
+  const handleChangeGuestGain = useCallback((viewerId: string, gain: number) => {
+    const clamped = Math.max(0, Math.min(1.5, gain));
+    setGuestGains((prev) => ({ ...prev, [viewerId]: clamped }));
+    mixerRef.current?.setRemoteGain(viewerId, clamped);
+  }, []);
 
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1507,8 +1731,25 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                 />
               </div>
 
-              {/* Live Chat Panel */}
-              <div className={`lg:col-span-5 rounded-2xl border flex flex-col h-[360px] lg:h-[380px] overflow-hidden ${cardBg}`}>
+              {/* Right column: Co-Hosts / Guest Mic + Live Chat */}
+              <div className="lg:col-span-5 space-y-3">
+                <PodcastCoHostsPanel
+                  isLightMode={isLightMode}
+                  isEn={isEn}
+                  isRtl={isRtl}
+                  cohosts={cohosts}
+                  listeners={roomListeners}
+                  guestGains={guestGains}
+                  onApprove={handleApproveGuest}
+                  onDecline={handleDeclineGuest}
+                  onInvite={handleInviteListener}
+                  onToggleMute={handleToggleGuestMute}
+                  onRemove={handleRemoveGuest}
+                  onChangeGain={handleChangeGuestGain}
+                />
+
+                {/* Live Chat Panel */}
+                <div className={`rounded-2xl border flex flex-col h-[340px] lg:h-[360px] overflow-hidden ${cardBg}`}>
                 <div className={`px-3.5 py-2.5 border-b flex items-center justify-between text-xs font-bold ${isLightMode ? 'border-slate-200' : 'border-white/10'}`}>
                   <span className="inline-flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-violet-500" />
@@ -1576,6 +1817,7 @@ export const GoLivePodcastStudioModal: React.FC<GoLivePodcastStudioModalProps> =
                     <Send className="w-4 h-4" />
                   </button>
                 </form>
+                </div>
               </div>
             </div>
           ) : (

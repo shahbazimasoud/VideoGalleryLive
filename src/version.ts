@@ -10,9 +10,28 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.37.0';
+export const APP_VERSION = '1.38.0';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.38.0',
+    releaseDate: '2027-01-01',
+    type: 'minor',
+    title: 'چندگوینده و دعوت مهمان روی خط (Co-Host / Guest Mic) در پخش زنده پادکست',
+    title_en: 'Co-Host / Guest Mic with Host Approval & WebRTC Mixing for Live Podcasts',
+    changes: [
+      'افزودن سیستم مدیریت مهمانان صوتی سمت سرور با ظرفیت حداکثر ۴ مهمان هم‌زمان روی آنتن، وضعیت‌های درخواست‌شده / دعوت‌شده / روی آنتن و بررسی کامل دسترسی میزبان',
+      'امکان درخواست میکروفون توسط شنوندگان، پذیرش یا رد دعوت میزبان، قطع/وصل میکروفون توسط خود مهمان و خروج از روی خط',
+      'افزودن پنل مدیریت مهمانان در استودیوی پخش زنده پادکست برای تایید/رد درخواست‌ها، دعوت شنوندگان متصل، قطع/وصل میکروفون مهمان، تنظیم جداگانه صدای هر مهمان و حذف از پخش',
+      'ترکیب واقعی صدای مهمانان با میکروفون میزبان و میز افکت‌های استودیویی (WebRTC → PodcastAudioMixer) تا همه شنوندگان و فایل ضبط‌شده نهایی/اپیزود منتشرشده شامل صدای مهمان باشند',
+    ],
+    changes_en: [
+      'Added server-authoritative co-host/guest mic signaling on live podcast rooms (max 4 simultaneous on-air guests, requested/invited/on_air states, strict broadcaster authorization)',
+      'Enabled listeners to request mic access, accept/decline host invitations, self-mute/unmute, and leave the stage cleanly',
+      'Added PodcastCoHostsPanel to GoLivePodcastStudioModal for approving/declining requests, inviting connected listeners, host mute/unmute, per-guest volume slider (0–150%), and removing guests',
+      'Routed live guest WebRTC audio streams into the host PodcastAudioMixer so all listeners and final recorded/published MP3 replays automatically include guest voices',
+    ],
+  },
   {
     version: '1.37.0',
     releaseDate: '2027-01-01',
