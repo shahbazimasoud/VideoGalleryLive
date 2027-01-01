@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Trash2, X, Loader2 } from 'lucide-react';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 export interface DeleteConfirmChip {
   label: string;
@@ -59,6 +60,8 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, isDeleting, onCancel]);
 
+  useScrollLock(isOpen);
+
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
@@ -68,7 +71,7 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
       role="alertdialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed top-0 left-0 right-0 bottom-8 z-[999995] flex items-center justify-center p-3 sm:p-6 bg-black/75 modal-backdrop-blur"
+      className="fixed top-0 left-0 right-0 bottom-8 z-[999995] flex items-center justify-center p-3 sm:p-6 bg-black/75 modal-backdrop-blur overscroll-contain"
       onClick={(e) => {
         if (e.target === e.currentTarget && !isDeleting) {
           onCancel();

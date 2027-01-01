@@ -2505,6 +2505,14 @@
     overflow-x: hidden;
   }
 
+  /* Hard scroll lock while any modal or drawer is open */
+  html[data-scroll-locked="true"],
+  html[data-scroll-locked="true"] body,
+  html[data-scroll-locked="true"] main {
+    overflow: hidden !important;
+    overscroll-behavior: none !important;
+  }
+
   /* Force Vazirmatn font on all elements when dir=rtl or lang=fa */
   html[dir="rtl"],
   html[lang="fa"],

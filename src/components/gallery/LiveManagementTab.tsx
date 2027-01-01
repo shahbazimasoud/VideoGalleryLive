@@ -29,6 +29,7 @@ import {
   CalendarClock,
   Bell,
 } from 'lucide-react';
+import { useScrollLock } from '../../utils/useScrollLock';
 import {
   buildLiveShareUrl,
   bulkManageLiveStreamsApi,
@@ -141,6 +142,8 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
   const [bulkBusy, setBulkBusy] = useState<LiveBulkAction | null>(null);
   const [bulkConfirm, setBulkConfirm] = useState<'end' | 'delete' | null>(null);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
+
+  useScrollLock(Boolean(editingStream || commentsStream || endingStream || bulkConfirm === 'end'));
 
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
@@ -1310,7 +1313,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       {editingStream && typeof document !== 'undefined' && createPortal(
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overscroll-contain"
           onClick={(e) => {
             if (e.target === e.currentTarget && !savingEdit) setEditingStream(null);
           }}
@@ -1498,7 +1501,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       {commentsStream && typeof document !== 'undefined' && createPortal(
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overscroll-contain"
           onClick={(e) => {
             if (e.target === e.currentTarget) setCommentsStream(null);
           }}
@@ -1552,7 +1555,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-2.5">
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-2.5">
               {commentsLoading ? (
                 <div className="py-12 flex flex-col items-center justify-center gap-2">
                   <Loader2 className="w-6 h-6 animate-spin text-rose-500" />
@@ -1626,7 +1629,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       {endingStream && typeof document !== 'undefined' && createPortal(
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
         >
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${surfaceCls}`}>
             <div className="flex items-center gap-2.5 text-rose-500 font-bold text-sm">
@@ -1691,7 +1694,7 @@ export const LiveManagementTab: React.FC<LiveManagementTabProps> = ({
       {bulkConfirm === 'end' && typeof document !== 'undefined' && createPortal(
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[11500] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 overscroll-contain"
         >
           <div className={`w-full max-w-sm rounded-2xl border p-5 space-y-4 shadow-2xl ${surfaceCls}`}>
             <div className="flex items-center gap-2.5 text-rose-500 font-bold text-sm">

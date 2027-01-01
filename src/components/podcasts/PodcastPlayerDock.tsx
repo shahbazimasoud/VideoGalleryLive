@@ -31,6 +31,7 @@ import { PodcastCoverArt } from './PodcastCoverArt';
 import { CircularWaveOrb } from './CircularWaveOrb';
 import { HeartBurstEffect } from './HeartBurstEffect';
 import { ReportPodcastModal } from './ReportPodcastModal';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface PodcastPlayerDockProps {
   isEn: boolean;
@@ -127,6 +128,8 @@ export const PodcastPlayerDock: React.FC<PodcastPlayerDockProps> = ({
     setShowMiniVolume(false);
     setShowMiniQueue(false);
   }, [currentEpisode?.id]);
+
+  useScrollLock(Boolean(currentEpisode) && isExpanded && !isMinimized);
 
   if (!currentEpisode) return null;
 
@@ -839,14 +842,14 @@ export const PodcastPlayerDock: React.FC<PodcastPlayerDockProps> = ({
       {isExpanded && !isMinimized && (
         <div
           dir={isRtl ? 'rtl' : 'ltr'}
-          className={`fixed inset-0 z-[260] flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-xl transition-opacity duration-300 ${
+          className={`fixed inset-0 z-[260] flex items-center justify-center p-3 sm:p-6 bg-black/70 backdrop-blur-xl overscroll-contain transition-opacity duration-300 ${
             isMinimizing ? 'opacity-0 pointer-events-none' : 'animate-fadeIn'
           }`}
           onClick={() => setExpanded(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`relative w-full max-w-2xl max-h-[92dvh] overflow-y-auto no-scrollbar rounded-[36px] border shadow-2xl ${
+            className={`relative w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-[36px] border shadow-2xl ${
               isMinimizing ? 'podcast-sheet-minimizing' : ''
             } ${
               isLightMode

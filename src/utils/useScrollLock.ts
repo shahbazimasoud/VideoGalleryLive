@@ -31,6 +31,7 @@ function applyScrollLock(): void {
       overscrollBehavior: body.style.overscrollBehavior,
     };
 
+    html.setAttribute('data-scroll-locked', 'true');
     html.style.overflow = 'hidden';
     html.style.overscrollBehavior = 'none';
     body.style.overflow = 'hidden';
@@ -58,6 +59,8 @@ function releaseScrollLock(): void {
 
   const html = document.documentElement;
   const body = document.body;
+
+  html.removeAttribute('data-scroll-locked');
 
   if (savedHtml) {
     html.style.overflow = savedHtml.overflow;

@@ -21,6 +21,7 @@ import {
   LiveStreamVisibility,
   scheduleLiveStreamApi,
 } from '../../services/liveApi';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface ScheduleLiveModalProps {
   open: boolean;
@@ -141,6 +142,8 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
       .finally(() => setLoadingChannels(false));
   }, [defaultCategoryId, isEn, kind, open]);
 
+  useScrollLock(open);
+
   if (!open || typeof document === 'undefined') return null;
 
   const handleCoverPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -211,7 +214,7 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
   return createPortal(
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-[10600] flex items-center justify-center p-3 bg-black/75 backdrop-blur-sm"
+      className="fixed inset-0 z-[10600] flex items-center justify-center p-3 bg-black/75 backdrop-blur-sm overscroll-contain"
     >
       <div className={`w-full max-w-lg rounded-3xl border shadow-2xl overflow-hidden flex flex-col max-h-[92vh] ${surfaceCls}`}>
         <div
@@ -256,7 +259,7 @@ export const ScheduleLiveModal: React.FC<ScheduleLiveModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 overflow-y-auto space-y-4">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 overflow-y-auto overscroll-contain space-y-4">
           {error && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-500 text-xs flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />

@@ -1788,7 +1788,7 @@ export const LiveStreamViewerModal: React.FC<LiveStreamViewerModalProps> = ({
     <div dir={isRtl ? 'rtl' : 'ltr'} className={wrapperCls} aria-hidden={minimized || undefined}>
       {!minimized && !fullPage && !pseudoFullscreen && (
         <div
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-0"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm z-0 overscroll-contain touch-none"
           onClick={isPodcast && onMinimize ? onMinimize : onClose}
           aria-hidden="true"
         />

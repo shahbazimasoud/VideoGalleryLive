@@ -7,6 +7,7 @@ import {
   PODCAST_REPORT_REASON_META,
   PodcastReportReason,
 } from '../../services/podcastApi';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface ReportPodcastModalProps {
   open: boolean;
@@ -58,6 +59,8 @@ export const ReportPodcastModal: React.FC<ReportPodcastModalProps> = ({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
 
+  useScrollLock(open);
+
   if (!open || typeof document === 'undefined') return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -83,7 +86,7 @@ export const ReportPodcastModal: React.FC<ReportPodcastModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[14000] flex items-center justify-center p-4 pb-16 bg-black/70 backdrop-blur-sm"
+      className="fixed inset-0 z-[14000] flex items-center justify-center p-4 pb-16 bg-black/70 backdrop-blur-sm overflow-y-auto overscroll-contain"
       dir={isRtl ? 'rtl' : 'ltr'}
       onClick={(e) => {
         e.stopPropagation();
@@ -91,7 +94,7 @@ export const ReportPodcastModal: React.FC<ReportPodcastModalProps> = ({
       }}
     >
       <div
-        className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden ${
+        className={`w-full max-w-lg max-h-[92vh] overflow-y-auto overscroll-contain rounded-2xl border shadow-2xl ${
           isLightMode
             ? 'bg-white border-slate-200 text-slate-900'
             : 'bg-[#101522] border-white/10 text-slate-100'

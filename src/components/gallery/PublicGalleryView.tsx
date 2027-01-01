@@ -81,6 +81,7 @@ import { ReportVideoModal } from './ReportVideoModal';
 import { ReportPodcastModal } from '../podcasts/ReportPodcastModal';
 import { AppToast, AppToastMessage } from '../common/AppToast';
 import { useLanguage } from '../../i18n';
+import { useScrollLock } from '../../utils/useScrollLock';
 
 interface PublicGalleryViewProps {
   panelTitle?: string;
@@ -281,6 +282,7 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
 
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  useScrollLock(mobileDrawerOpen);
   const [expandedVideoCatIds, setExpandedVideoCatIds] = useState<Set<string>>(() => new Set());
   const [expandedPodcastCatIds, setExpandedPodcastCatIds] = useState<Set<string>>(() => new Set());
 
@@ -1719,13 +1721,13 @@ export const PublicGalleryView: React.FC<PublicGalleryViewProps> = ({
 
       {/* Mobile Sidebar Drawer */}
       {mobileDrawerOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex overscroll-contain">
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/60 backdrop-blur-[1px] overscroll-contain touch-none"
             onClick={() => setMobileDrawerOpen(false)}
           />
           <aside
-            className={`relative z-10 w-64 max-w-[82vw] h-full border-e shadow-2xl flex flex-col ${bgSidebar}`}
+            className={`relative z-10 w-64 max-w-[82vw] h-full border-e shadow-2xl flex flex-col overscroll-contain ${bgSidebar}`}
           >
             <div className={`h-14 px-4 border-b flex items-center justify-between ${borderHair}`}>
               <div className="flex items-center gap-2">

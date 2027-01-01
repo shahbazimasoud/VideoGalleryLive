@@ -10,9 +10,26 @@ export interface ReleaseNote {
   changes_en?: string[];
 }
 
-export const APP_VERSION = '1.44.1';
+export const APP_VERSION = '1.44.2';
 
 export const RELEASE_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.44.2',
+    releaseDate: '2027-01-01',
+    type: 'patch',
+    title: 'جلوگیری از اسکرول شدن صفحه اصلی هنگام باز بودن تمام مودال‌ها و منوی موبایل',
+    title_en: 'Lock Background Page Scroll Across All Homepage Modals and Drawers',
+    changes: [
+      'افزودن ویژگی data-scroll-locked روی تگ html همراه با قوانین CSS قطعی برای قفل کامل اسکرول html، body و main هنگام باز بودن هر مودال یا کشو',
+      'اعمال هوک useScrollLock و overscroll-contain روی پنجره تمام‌صفحه پخش پادکست (PodcastPlayerDock)، مودال گزارش ویدیو، مودال گزارش پادکست و منوی کشویی موبایل صفحه اصلی',
+      'اعمال قفل اسکرول روی مودال زمان‌بندی پخش زنده، مودال‌های مدیریت لایو و پنجره تأیید حذف (DeleteConfirmModal) و جلوگیری از عبور اسکرول لمسی روی پس‌زمینه مودال‌ها',
+    ],
+    changes_en: [
+      'Added a data-scroll-locked attribute toggle on html paired with !important CSS rules to hard-lock html, body, and main scrolling while any modal or drawer is open',
+      'Applied useScrollLock and overscroll-contain to the expanded podcast player sheet, ReportVideoModal, ReportPodcastModal, and the homepage mobile sidebar drawer',
+      'Extended scroll locking and overscroll containment to ScheduleLiveModal, LiveManagementTab modals, and DeleteConfirmModal, and stopped touch scroll bleed-through on sibling modal backdrops',
+    ],
+  },
   {
     version: '1.44.1',
     releaseDate: '2027-01-01',
